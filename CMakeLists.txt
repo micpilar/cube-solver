@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.20)
+project(cube_solver VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+option(CUBE_NATIVE_ARCH "Build with -march=native (local benchmarks only)" OFF)
+option(CUBE_BUILD_TESTS "Build tests" ON)
+option(CUBE_BUILD_CLI "Build the cube-solver CLI" ON)
+
+add_library(cube_core STATIC
+  src/core/cube.cpp
+  src/core/moves.cpp
+)
+target_include_directories(cube_core PUBLIC include)
+target_compile_options(cube_core PRIVATE -Wall -Wextra -Wpedantic)
+if(CUBE_NATIVE_ARCH)
+  target_compile_options(cube_core PUBLIC -march=native)
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(cube_core PUBLIC Threads::Threads)
+
+if(CUBE_BUILD_CLI)
+  add_executable(cube-solver src/cli/main.cpp)
+  target_link_libraries(cube-solver PRIVATE cube_core)
+  target_compile_options(cube-solver PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(CUBE_BUILD_TESTS)
+  enable_testing()
+  add_executable(cube_tests tests/test_core.cpp)
+  target_link_libraries(cube_tests PRIVATE cube_core)
+  target_compile_options(cube_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME cube_tests COMMAND cube_tests)
+endif()

@@ -1,0 +1,12 @@
+build/
+web/node_modules/
+web/dist/
+web/.vite/
+.cache/
+*.o
+*.a
+*.wasm
+*.data
+playwright-report/
+test-results/
+third_party/alg-trainer/raw/
