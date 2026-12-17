@@ -16,6 +16,11 @@ option(CUBE_BUILD_CLI "Build the cube-solver CLI" ON)
 add_library(cube_core STATIC
   src/core/cube.cpp
   src/core/moves.cpp
+  src/solvers/kociemba.cpp
+  src/solvers/algs.cpp
+  src/solvers/methods.cpp
+  src/generated/algs_data.cpp
+  src/generated/zz_f2l_data.cpp
 )
 target_include_directories(cube_core PUBLIC include)
 target_compile_options(cube_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -37,4 +42,14 @@ if(CUBE_BUILD_TESTS)
   target_link_libraries(cube_tests PRIVATE cube_core)
   target_compile_options(cube_tests PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME cube_tests COMMAND cube_tests)
+
+  add_executable(kociemba_tests tests/test_kociemba.cpp)
+  target_link_libraries(kociemba_tests PRIVATE cube_core)
+  target_compile_options(kociemba_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME kociemba_tests COMMAND kociemba_tests)
+
+  add_executable(alg_tests tests/test_algs.cpp)
+  target_link_libraries(alg_tests PRIVATE cube_core)
+  target_compile_options(alg_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME alg_tests COMMAND alg_tests)
 endif()

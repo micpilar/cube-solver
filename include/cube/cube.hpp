@@ -128,4 +128,21 @@ inline int countSTM(const std::vector<int>& tokens) { return countHTM(tokens); }
 inline constexpr char FACE_CHARS[6] = {'U', 'R', 'F', 'D', 'L', 'B'};
 inline constexpr int OPPOSITE_FACE[6] = {3, 4, 5, 0, 1, 2};
 
+// ---- Whole-cube rotation group (24 orientations) ----
+int numRotations();
+const Cube& rotationTransform(int orientation);
+// Token in the physical frame equivalent to token `t` in a frame relabelled
+// by a virtual rotation `orientation` (conjugation).
+int orientationMapToken(int orientation, int t);
+// Relabel state s by conjugation r^-1 * s * r. Centers of a solved-centre
+// state stay solved. Solving the relabelled state with m'_i and mapping each
+// move back with orientationMapToken(orientation, m'_i) solves s.
+Cube relabelState(const Cube& s, int orientation);
+// Compose virtual orientations (apply rotation token r after orientation o).
+int nextOrientation(int orientation, int rotationToken);
+// Find the orientation index for a whole-cube rotation state (or -1).
+int findOrientation(const Cube& rotationCube);
+// True if every face centre is on its home face (ce[i] == i).
+bool centersSolved(const Cube& c);
+
 } // namespace cube

@@ -395,4 +395,45 @@ int countQTM(const std::vector<int>& tokens) {
     return n;
 }
 
+int numRotations() { return static_cast<int>(tables().orientations.size()); }
+
+const Cube& rotationTransform(int orientation) {
+    const auto& v = tables().orientations;
+    if (orientation < 0 || orientation >= static_cast<int>(v.size()))
+        throw std::out_of_range("rotation orientation out of range");
+    return v[orientation];
+}
+
+int orientationMapToken(int orientation, int t) {
+    if (orientation < 0 || orientation >= numRotations() || t < 0 || t >= ROTATION_BASE * 3)
+        throw std::out_of_range("orientationMapToken out of range");
+    return tables().orientMap[orientation][t];
+}
+
+int nextOrientation(int orientation, int rotationToken) {
+    if (orientation < 0 || orientation >= numRotations() || rotationToken < ROTATION_BASE * 3 ||
+        rotationToken >= NUM_MOVE_TOKENS)
+        throw std::out_of_range("nextOrientation out of range");
+    return tables().rotNext[orientation][rotationToken - ROTATION_BASE * 3];
+}
+
+int findOrientation(const Cube& rotationCube) {
+    const auto& v = tables().orientations;
+    for (int i = 0; i < static_cast<int>(v.size()); ++i)
+        if (v[i] == rotationCube) return i;
+    return -1;
+}
+
+Cube relabelState(const Cube& s, int orientation) {
+    const Cube& v = rotationTransform(orientation);
+    Cube vinv = invertTransform(v);
+    return compose(compose(vinv, s), v);
+}
+
+bool centersSolved(const Cube& c) {
+    for (int i = 0; i < N_CENTERS; ++i)
+        if (c.ce[i] != i) return false;
+    return true;
+}
+
 } // namespace cube
