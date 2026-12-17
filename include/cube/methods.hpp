@@ -49,6 +49,9 @@ MethodResult solveEOCrossStage(const Cube& start);
 MethodResult solvePetrusBlock222(const Cube& start);
 MethodResult solvePetrusBlock223(const Cube& start);
 MethodResult solvePetrusEO(const Cube& start);
+// Place the remaining D-cross edge (DF) with block-preserving EO-safe macros,
+// turning a Petrus 2x2x3+EO state into an EOCross state.
+MethodResult solvePetrusCrossEdge(const Cube& start);
 MethodResult solvePetrusF2L(const Cube& start);
 
 // Blindfolded solver (OP edges/corners or M2 edges + OP corners).

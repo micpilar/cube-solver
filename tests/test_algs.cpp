@@ -203,6 +203,84 @@ std::vector<Cube> makePairStates() {
 
 } // namespace
 
+std::vector<std::vector<int>> localRotationPaths() {
+    std::vector<std::vector<int>> out(numRotations());
+    std::vector<int> seen(numRotations(), -1), queue;
+    seen[0] = 0;
+    queue.push_back(0);
+    for (size_t qi = 0; qi < queue.size(); ++qi) {
+        int o = queue[qi];
+        for (int base = ROTATION_BASE; base < ROTATION_BASE + 3; ++base)
+            for (int p = 1; p <= 3; ++p) {
+                int tok = makeToken(base, p);
+                int no = nextOrientation(o, tok);
+                if (seen[no] >= 0) continue;
+                seen[no] = o;
+                out[no] = out[o];
+                out[no].push_back(tok);
+                queue.push_back(no);
+            }
+    }
+    return out;
+}
+
+std::vector<int> localNormalizeRaw(const char* alg) {
+    std::vector<int> norm;
+    std::string err;
+    if (!normalizeAlg(alg, norm, &err)) return {};
+    norm = simplifyAlg(norm);
+    static const auto paths = localRotationPaths();
+    for (const auto& path : paths) {
+        std::vector<int> cand = norm;
+        cand.insert(cand.end(), path.begin(), path.end());
+        cand = simplifyAlg(cand);
+        if (centersSolved(applyMoves(Cube::solved(), cand))) return cand;
+    }
+    return {};
+}
+
+std::vector<int> localInverse(const std::vector<int>& mv) {
+    std::vector<int> out;
+    out.reserve(mv.size());
+    for (auto it = mv.rbegin(); it != mv.rend(); ++it) out.push_back(inverseToken(*it));
+    return out;
+}
+
+int testRawSet(const char* setName, const std::function<AlgMatch(const Cube&)>& lookup,
+               const std::function<bool(const Cube&)>& goal, int minFound, int maxMiss) {
+    int raw = 0, found = 0, miss = 0, bad = 0;
+    for (int i = 0; i < algs_data::RAW_ALGS_COUNT; ++i) {
+        const auto& r = algs_data::RAW_ALGS[i];
+        if (std::string(r.set) != setName) continue;
+        ++raw;
+        auto v = localNormalizeRaw(r.alg);
+        if (v.empty()) {
+            ++bad;
+            continue;
+        }
+        Cube c = applyMoves(Cube::solved(), localInverse(v));
+        AlgMatch m = lookup(c);
+        if (!m.found) {
+            ++miss;
+            if (miss <= 6) std::printf("  raw miss %s/%s alg=%s\n", setName, r.caseName, r.alg);
+            continue;
+        }
+        Cube after = applyMoves(c, m.moves);
+        if (!goal(after)) {
+            ++bad;
+            if (bad <= 4)
+                std::printf("  raw bad goal %s/%s -> %s (%s)\n", setName, r.caseName,
+                            m.alg.c_str(), formatAlg(m.moves).c_str());
+            continue;
+        }
+        ++found;
+    }
+    bool pass = bad == 0 && found >= minFound && miss <= maxMiss;
+    std::printf("%-8s raw=%4d found=%4d miss=%3d bad=%3d  %s\n", setName, raw, found, miss, bad,
+                pass ? "OK" : "FAIL");
+    return pass ? 0 : 1;
+}
+
 int main() {
     auto ll = makeLLStates();
     std::vector<Cube> edgesOriented, allOriented, cornersSolvedStates, ellStates;
@@ -250,6 +328,15 @@ int main() {
     fails += testLookup("F2L", pairStates, lookupF2LPair, [&](const Cube& c) {
         return cleanLL(c);
     });
+    fails += testRawSet("WVLS", lookupWVLS, [](const Cube& c) {
+        return f2lSolved(c) && allCornersOriented(c) && allEdgesOriented(c) && centersSolved(c);
+    }, 87, 1);
+    fails += testRawSet("ZBLS", lookupZBLS, [](const Cube& c) {
+        return f2lSolved(c) && allEdgesOriented(c) && centersSolved(c);
+    }, 598, 0);
+    fails += testRawSet("VHLS", lookupVHLS, [](const Cube& c) {
+        return f2lSolved(c) && allEdgesOriented(c) && centersSolved(c);
+    }, 34, 0);
     std::printf("%s\n", fails == 0 ? "alg tests passed" : "alg tests FAILED");
     return fails == 0 ? 0 : 1;
 }

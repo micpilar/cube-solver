@@ -1316,7 +1316,14 @@ MethodResult solveF2LStage(const Cube& start, const std::vector<int>& order, boo
             return res;
         }
     }
-    if (!f2lComplete(cur) || (zzMode && !allEo(cur))) {
+    for (int slot : order) {
+        int cid = 4 + slot, eid = 8 + slot;
+        if (cur.cp[cid] != cid || cur.co[cid] != 0 || cur.ep[eid] != eid || cur.eo[eid] != 0) {
+            res.error = "F2L final verification failed";
+            return res;
+        }
+    }
+    if (!crossOk(cur) || !centersSolved(cur) || (zzMode && !allEo(cur))) {
         res.error = "F2L final verification failed";
         return res;
     }
@@ -1632,6 +1639,92 @@ MethodResult solvePetrusEO(const Cube& start) {
     res.ok = true;
     res.moves = std::move(out);
     res.note = "block-preserving EO macro table";
+    return res;
+}
+
+MethodResult solvePetrusCrossEdge(const Cube& start) {
+    MethodResult res;
+    if (!petrusBlockFixed(start)) {
+        res.error = "Petrus cross-edge stage requires solved 2x2x3 block";
+        return res;
+    }
+    if (!allEo(start)) {
+        res.error = "Petrus cross-edge stage requires oriented edges";
+        return res;
+    }
+    if (edgePosOf(start, 5) == 5) {
+        res.ok = true;
+        res.note = "DF cross edge already solved";
+        return res;
+    }
+    const auto& ms = petrusMacros();
+    // Which edge positions are present in the remaining (non-block) pieces.
+    int posOfPiece5 = edgePosOf(start, 5);
+    if (posOfPiece5 < 0) {
+        res.error = "Petrus cross-edge stage internal error";
+        return res;
+    }
+    // Build transitions on the position of edge piece 5 using EO-preserving
+    // block macros. Each macro is a physical move sequence; nextPos[k][p] is
+    // where a piece currently at p ends up after applying macro k.
+    std::vector<std::array<int, 12>> nextPos(ms.eoPres.size());
+    for (size_t k = 0; k < ms.eoPres.size(); ++k) {
+        Cube tr = applyMoves(Cube::solved(), ms.eoPres[k].moves);
+        for (int p = 0; p < 12; ++p) nextPos[k][p] = -1;
+        for (int q = 0; q < 12; ++q) {
+            int piece = tr.ep[q];
+            if (piece >= 0 && piece < 12) nextPos[k][piece] = q;
+        }
+    }
+    // Reverse BFS from goal position 5 so distance is in macro applications.
+    std::array<int, 12> dist;
+    dist.fill(-1);
+    dist[5] = 0;
+    std::vector<int> q{5};
+    for (size_t head = 0; head < q.size(); ++head) {
+        int cur = q[head];
+        for (size_t k = 0; k < ms.eoPres.size(); ++k) {
+            // forward: p -> nextPos[k][p] == cur
+            for (int p = 0; p < 12; ++p) {
+                if (nextPos[k][p] != cur || dist[p] >= 0) continue;
+                dist[p] = dist[cur] + 1;
+                q.push_back(p);
+            }
+        }
+    }
+    if (dist[posOfPiece5] < 0) {
+        res.error = "Petrus cross-edge stage could not place DF edge";
+        return res;
+    }
+    std::vector<int> out;
+    int pos = posOfPiece5;
+    int guard = 0;
+    while (pos != 5 && ++guard < 32) {
+        bool moved = false;
+        for (size_t k = 0; k < ms.eoPres.size(); ++k) {
+            int np = nextPos[k][pos];
+            if (np >= 0 && dist[np] >= 0 && dist[np] + 1 == dist[pos]) {
+                const auto& mv = ms.eoPres[k].moves;
+                out.insert(out.end(), mv.begin(), mv.end());
+                pos = np;
+                moved = true;
+                break;
+            }
+        }
+        if (!moved) {
+            res.error = "Petrus cross-edge stage descent failed";
+            return res;
+        }
+    }
+    Cube after = applyMoves(start, out);
+    if (edgePosOf(after, 5) != 5 || !petrusBlockFixed(after) || !allEo(after) ||
+        !centersSolved(after)) {
+        res.error = "Petrus cross-edge stage verification failed";
+        return res;
+    }
+    res.ok = true;
+    res.moves = std::move(out);
+    res.note = "EO-preserving macro table placed DF cross edge";
     return res;
 }
 

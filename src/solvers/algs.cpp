@@ -667,16 +667,20 @@ AlgMatch lookupTable(Table& t, AlgSet set, const Cube& c, const KeyFn& key, cons
     return lookupInTable(t, set, c, key, goal);
 }
 
+Key keyWvls(const Cube& c) {
+    // The FR last-pair state alone does not identify a Winter Variation case:
+    // all 27 cases share one pair configuration and differ only in the
+    // orientations of the four U-layer corners. Key on both.
+    return (keyPair(c, 4, 8) << 7) | keyCornerOrient(c);
+}
+
 void buildWvls(Table& t) {
     for (int i = 0; i < algs_data::RAW_ALGS_COUNT; ++i) {
         const auto& r = algs_data::RAW_ALGS[i];
         if (std::string(r.set) != "WVLS") continue;
-        if (std::string(r.caseName).rfind("FR-", 0) != 0) continue;
         auto moves = normalizeRaw(r.alg);
-        CandidateSpec spec{KeyFn([](const Cube& c) { return keyPair(c, 4, 8); }),
-                           [](const Cube& c) {
-                               return slotCase(c, 0) && topEdgesOriented(c);
-                           },
+        CandidateSpec spec{keyWvls,
+                           [](const Cube& c) { return slotCase(c, 0); },
                            [](const Cube& c) {
                                return isF2L(c) && topCornersOriented(c) && areEdgesOriented(c) &&
                                       centersSolved(c);
@@ -792,7 +796,12 @@ bool f2lPairKeyCovered(const Cube& c) {
 }
 
 AlgMatch lookupWVLS(const Cube& c) {
-    return lookupGeneric(AlgSet::WVLS, c, KeyFn([](const Cube& x) { return keyPair(x, 4, 8); }),
+    // keyWvls lives in the anonymous namespace where table builders are; keep a
+    // matching local definition here.
+    return lookupGeneric(AlgSet::WVLS, c,
+                         KeyFn([](const Cube& x) {
+                             return (keyPair(x, 4, 8) << 7) | keyCornerOrient(x);
+                         }),
                          [](const Cube& x) {
                              return isF2L(x) && topCornersOriented(x) && areEdgesOriented(x) &&
                                     centersSolved(x);
