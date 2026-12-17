@@ -53,6 +53,16 @@ static uint64_t packCube(const Cube& c) {
 static void testFaceletsAndMoves() {
     Facelets solvedF = toFacelets(Cube::solved());
     CHECK(faceletsToString(solvedF) == "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB");
+    // Facelet-geometry regression: exact stickers after an F turn. This guards
+    // the FL/BL edgeFacelet facelet indices (L-face stickers 41 and 39) that the
+    // Speffz BLD maps and facelet I/O depend on.
+    {
+        Facelets fAfterF = toFacelets(applyAlgStr(Cube::solved(), "F"));
+        CHECK(faceletsToString(fAfterF) ==
+              "UUUUUULLLURRURRURRFFFFFFFFFRRRDDDDDDLLDLLDLLDBBBBBBBBB");
+        CHECK(faceletsToString(toFacelets(applyAlgStr(Cube::solved(), "F'"))) ==
+              "UUUUUURRRDRRDRRDRRFFFFFFFFFLLLDDDDDDLLULLULLUBBBBBBBBB");
+    }
 
     Cube c;
     std::string err;

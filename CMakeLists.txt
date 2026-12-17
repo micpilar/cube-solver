@@ -19,6 +19,7 @@ add_library(cube_core STATIC
   src/solvers/kociemba.cpp
   src/solvers/algs.cpp
   src/solvers/methods.cpp
+  src/solvers/bld.cpp
   src/generated/algs_data.cpp
   src/generated/zz_f2l_data.cpp
 )
@@ -52,4 +53,9 @@ if(CUBE_BUILD_TESTS)
   target_link_libraries(alg_tests PRIVATE cube_core)
   target_compile_options(alg_tests PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME alg_tests COMMAND alg_tests)
+
+  add_executable(bld_tests tests/test_bld.cpp)
+  target_link_libraries(bld_tests PRIVATE cube_core)
+  target_compile_options(bld_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME bld_tests COMMAND bld_tests)
 endif()

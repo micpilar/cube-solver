@@ -54,8 +54,14 @@ MethodResult solvePetrusF2L(const Cube& start);
 // Blindfolded solver (OP edges/corners or M2 edges + OP corners).
 struct BldResult {
     bool ok = false;
+    std::string method;
     std::vector<int> moves;
     std::string memo;
+    std::string edgeMemo;
+    std::string cornerMemo;
+    int edgeLetters = 0;
+    int cornerLetters = 0;
+    bool parity = false;
     std::vector<std::string> groups;
     std::string error;
 };
