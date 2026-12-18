@@ -8,6 +8,14 @@ static web app compiled from the same core to WebAssembly.
   customisation, Roux, ZZ, Petrus, and blindfolded (Old Pochmann and M2/OP).
 - **Stop anywhere:** stop after any stage, or solve a single selected stage
   with precondition validation.
+- **White-bottom default:** CFOP, Roux, ZZ and Petrus solve in a white-bottom
+  engine frame by default (white cross, left block, EOLine or 2×2×2 on the
+  white bottom), and the 3D view shows white on the bottom. Neutrality choices
+  are White (fixed), White-Yellow (opposite) and Full CN (all 24 orientations).
+- **Multi-solution search:** Off, Normal (up to 4 early-stage candidates) and
+  Extended (up to 8) try alternative and deliberately non-optimal crosses /
+  blocks / lines, complete each through the rest of the plan, and keep the
+  shortest verified full solution.
 - **Live progress everywhere:** nodes, nodes/s, depth/bound, table progress,
   elapsed time, current stage, and cancel support.
 - **Verified output:** every stage and final solution is checked against the
@@ -21,15 +29,16 @@ core is compiled to single-threaded WebAssembly and runs inside a Web Worker,
 so the UI stays responsive while long searches stream progress and can be
 cancelled.
 
-- **3D cube primary:** drag to orbit, paint stickers with a colour palette,
-  apply a scramble, reset camera/cube, and watch the solution play back move by
-  move with play/pause, step, scrubbing, speed control, and per-stage "Play"
-  buttons.
+- **3D cube primary:** white-bottom default view, drag to orbit, paint stickers
+  with a colour palette, apply a scramble, reset camera/cube, and watch the
+  solution play back move by move (without colour flashing) with play/pause,
+  step, scrubbing, speed control, and per-stage "Play" buttons.
 - **Secondary text input:** WCA scramble notation or 54-character facelets in
   URFDLB order (colour aliases W/Y/G/O accepted).
 - **Method builder:** method tabs, contextual options, resolved-plan preview,
-  stop-after picker, single-stage picker, colour neutrality, optimal mode/metric,
-  BLD edge method, custom last-layer chains with validation.
+  stop-after picker, single-stage picker, White / White-Yellow / Full CN
+  colour neutrality, multi-solution search depth, optimal mode/metric, BLD edge
+  method, custom last-layer chains with validation.
 - **Progress dashboard:** stage rail, phase, nodes, speed, depth/bound, table
   loading, elapsed timer, and a Cancel button.
 - **Result view:** verified badge, totals (HTM/QTM/moves), stage cards with
@@ -55,9 +64,9 @@ Tests:
 
 ```bash
 cd web
-npm run test:wasm                   # Node smoke test over the WASM bridge (30 checks)
+npm run test:wasm                   # Node smoke test over the WASM bridge (31 checks)
 npx playwright install chromium     # once, if not already installed
-npm run test:e2e                    # Playwright browser tests (9 specs)
+npm run test:e2e                    # Playwright browser tests (10 specs)
 ```
 
 The WASM build is emitted into `web/public/wasm/` (ignored by git) and is built
@@ -102,6 +111,11 @@ echo "R U R' U' F2 L D B' R2 U2" | ./build/cube-solver solve - --method roux --j
 ./build/cube-solver solve "R U R' U' F2 L D B' R2 U2" --stop-after f2l
 ./build/cube-solver solve "R U R' U' F2 L D B' R2 U2" --single-stage cross
 
+# Neutrality labels/aliases and multi-solution search depth
+./build/cube-solver solve "R U R' U' F2 L D B' R2 U2" --neutrality white-yellow --json
+./build/cube-solver solve "R U R' U' F2 L D B' R2 U2" --method cfop --search-depth extended
+./build/cube-solver solve "R U R' U' F2 L D B' R2 U2" --method roux --search-depth normal
+
 # Blindfolded (Speffz memo + grouped execution)
 ./build/cube-solver solve "R U R' U' F2 L D B' R2 U2" --method bld --bld-edges m2
 ./build/cube-solver solve "R U R' U' F2 L D B' R2 U2" --method bld --bld-edges op
@@ -126,7 +140,8 @@ checks a scramble/facelets cube state; `version` prints the version.
 | `-m, --method NAME` | `optimal`, `cfop` (default), `roux`, `zz`, `petrus`, `bld` |
 | `--stop-after STAGE` | Stop after that plan stage (stage IDs come from `methods --json` or the plan) |
 | `--single-stage STAGE` | Solve only that stage if its preconditions hold; conflicts with `--stop-after` |
-| `--neutrality MODE` | `fixed`, `opposite`, `full` (CFOP/Roux/ZZ/Petrus) |
+| `--neutrality MODE` | `white`/`fixed` (white-bottom only, default), `white-yellow`/`opposite`/`wy`, or `full-cn`/`full`/`cn` (CFOP/Roux/ZZ/Petrus). Canonical JSON names stay `fixed`, `opposite`, `full` with display labels White, White-Yellow, Full CN. |
+| `--search-depth LEVEL` | `off` (one solution), `normal` (default; up to 4 early-stage candidates) or `extended` (up to 8); aliases `--multi-solution`, `--solutions`; numeric 0/1/2 accepted (CFOP/Roux/ZZ/Petrus) |
 | `--ll-plan NAME` | `oll_pll` (default), `coll_epll`, `ollcp_epll`, `zbll`, `zbls_zbll`, `wv`, `vhls`, `custom` |
 | `--oll-looks N`, `--pll-looks N` | 1 or 2 looks for `oll_pll` |
 | `--custom-chain LIST` | Comma-separated stages for `--ll-plan custom` (must end with `pll`, `epll` or `zbll`) |
@@ -148,9 +163,10 @@ input or cube state, `4` solve failure / cancel / limit reached.
 ### JSON result schema
 
 `solve --json` prints one object: `ok`, `exitCode`, `method`, `neutrality`,
-`singleStage`, `stopAfter`, `inputFacelets`, `verified`, `solved`, `complete`,
-`htm`, `qtm`, `stm`, `moveCount`, `elapsedMs`, `nodes`, `nodesPerSec`,
-`solution`, `plan` (stage objects), `stages` (array with `index`, `id`, `name`,
+`neutralityLabel`, `searchDepth`, `singleStage`, `stopAfter`, `inputFacelets`,
+`verified`, `solved`, `complete`, `htm`, `qtm`, `stm`, `moveCount`, `elapsedMs`,
+`nodes`, `solutionsFound`, `nodesPerSec`, `solution`, `plan` (stage objects),
+`stages` (array with `index`, `id`, `name`,
 `alg`, `moves`, `moveCount`, `htm`, `qtm`, `case`, `fallback`, `note`, `nodes`,
 `elapsedMs`), and for BLD a `bld` object with `method`, `memo`, `edgeMemo`,
 `cornerMemo`, `edgeLetters`, `cornerLetters`, `parity`, `groups`. Errors return
@@ -163,11 +179,19 @@ stdout.
 | Method | Stages / options |
 |---|---|
 | **Optimal** | Two-phase Kociemba; `fast` (first solution) and `optimal` (proven optimal); HTM/QTM. Progress includes table build and search bound/depth/nodes. |
-| **CFOP** | Cross → F2L → last layer. LL plans: `oll_pll` (1/2-look OLL and PLL), `coll_epll`, `ollcp_epll`, `zbll`/`zbls_zbll` (F2L-1 → ZBLS → ZBLL), `wv` (EOCross → F2L-1 → WVLS → PLL), `vhls` (F2L-1 → VHLS → COLL → EPLL), `custom` chains. Colour neutrality fixed/opposite/full. |
-| **Roux** | FB → SB → CMLL → LSE (4a EO, 4b UL/UR, 4c L4E), or EOLR (combined EO+UL/UR) → L4E; optional right-block frame; fixed/opposite/full neutrality. LSE tracks the centre frame. |
-| **ZZ** | EOLine or EOCross → EO-preserving F2L → last-layer plans (same `--ll-plan` choices, including WV and direct ZBLL after F2L). |
-| **Petrus** | 2×2×2 → 2×2×3 → EO → (cross edge + F2L-1 for advanced LL) → F2L → last layer. |
+| **CFOP** | Cross → F2L → last layer. LL plans: `oll_pll` (1/2-look OLL and PLL), `coll_epll`, `ollcp_epll`, `zbll`/`zbls_zbll` (F2L-1 → ZBLS → ZBLL), `wv` (EOCross → F2L-1 → WVLS → PLL), `vhls` (F2L-1 → VHLS → COLL → EPLL), `custom` chains. Neutrality White/White-Yellow/Full CN; multi-solution cross search. |
+| **Roux** | FB → SB → CMLL → LSE (4a EO, 4b UL/UR, 4c L4E), or EOLR (combined EO+UL/UR) → L4E; optional right-block frame; White/White-Yellow/Full CN neutrality; multi-solution FB search. LSE tracks the centre frame. |
+| **ZZ** | EOLine or EOCross → EO-preserving F2L → last-layer plans (same `--ll-plan` choices, including WV and direct ZBLL after F2L). White/White-Yellow/Full CN neutrality; multi-solution EOLine/EOCross search. |
+| **Petrus** | 2×2×2 → 2×2×3 → EO → (cross edge + F2L-1 for advanced LL) → F2L → last layer. White/White-Yellow/Full CN neutrality; multi-solution 2×2×2 search. |
 | **BLD** | Old Pochmann corners with either Old Pochmann (T-perm) edges or M2 edges; Speffz letter scheme; edge/corner memo, parity handling, flip/twist cycles, cycle breaks and grouped setup/alg/undo execution. |
+
+White-bottom is the default frame for CFOP, ZZ, Petrus and Roux (left block;
+the optional right-block frame is also white-bottom); Optimal and BLD keep the
+fixed standard URFDLB frame. With `--search-depth normal|extended` the engine
+enumerates alternate early-stage solutions (including non-optimal ones), runs
+all remaining stages and final verification for each candidate, and reports the
+shortest verified solution together with `solutionsFound`. Stop-after and
+single-stage plans use the same frame and search-depth semantics.
 
 Subset pipelines automatically insert required setup stages (for example EOLL
 before COLL, or EOCross before WV in CFOP) and fall back cleanly with a note if

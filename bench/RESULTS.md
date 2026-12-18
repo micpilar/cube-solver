@@ -1,69 +1,70 @@
 # Cube Solver benchmark
 
 - Date: 2026-12-18
-- Host: Intel(R) Core(TM) i7-1065G7 CPU @ 1.30GHz, 8 logical cores, Linux 7.3.7-2-cachyos (x86_64)
+- Host: Intel(R) Core(TM) i7-1065G7 CPU @ 1.30GHz, 8 logical cores, Linux 7.3.9-1-cachyos (x86_64)
 - Native compiler: g++ (GCC) 16.2.1 20261122
 - Emscripten: emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 7.0.5 (8a4769663e53a3b44b1da03809cb079b45e032a4)
 - Node: v26.15.0
 - Main suite: 20 random 22-move scrambles (`bench/scrambles.txt`) for 16 method presets + Optimal Fast HTM.
 - Proven suite: 8 random 8-move scrambles (`bench/scrambles_short.txt`) for Optimal Proven HTM/QTM (short states keep proof search time bounded).
+- Multi-solution search: default Normal depth (up to 4 early-stage candidates) for CFOP, Roux, ZZ and Petrus.
 
 Native runs in-process via `build/bench_native`; WASM runs in-module via `bench/wasm_bench.mjs` with the module loaded once. `first` is the first trial of that method in the process (includes lazy table builds); `median`/`p95` are over all trials. CLI numbers are fresh-process wall times for `cube-solver solve ... --json` and include process startup and per-process lazy tables.
 
-- WASM module load: 10.6 ms; cold Kociemba tables: 4,031,685 states.
-- Cold Kociemba table build via CLI (`tables build`): 539 ms reported, 544 ms wall, cache file 4,031,721 bytes.
+- WASM module load: 7.5 ms; cold Kociemba tables: 4,031,685 states.
+- Cold Kociemba table build via CLI (`tables build`): 204 ms reported, 206 ms wall, cache file 4,031,721 bytes.
 
 ## In-process native vs WASM: main presets
 
 | Preset | Native first | Native median | Native p95 | WASM first | WASM median | WASM p95 | Avg HTM | Avg nodes |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| CFOP OLL->PLL | 59.4 | 0.04 | 0.06 | 121 | 0.14 | 0.28 | 62.5 | 0 |
-| CFOP 2-look LL | 2.04 | 0.05 | 0.06 | 7.21 | 0.24 | 0.38 | 71.8 | 0 |
-| CFOP COLL->EPLL | 0.95 | 0.04 | 0.07 | 3.71 | 0.22 | 1.15 | 66.1 | 0 |
-| CFOP OLLCP->EPLL | 3.62 | 0.04 | 0.05 | 6.66 | 0.13 | 1.09 | 61.0 | 0 |
-| CFOP ZBLS->ZBLL | 7.59 | 0.04 | 0.05 | 17.4 | 0.17 | 0.27 | 54.4 | 0 |
-| CFOP WV->PLL | 32.1 | 0.04 | 0.06 | 78.7 | 0.11 | 0.15 | 63.5 | 0 |
-| CFOP VHLS->COLL->EPLL | 0.25 | 0.05 | 0.06 | 0.46 | 0.12 | 0.30 | 62.8 | 0 |
-| CFOP full CN | 0.04 | 0.04 | 0.06 | 0.12 | 0.10 | 0.12 | 60.5 | 0 |
-| Roux | 107 | 16.1 | 107 | 192 | 22.9 | 192 | 50.4 | 73,361 |
-| Roux EOLR | 47.1 | 16.5 | 103 | 66.9 | 23.9 | 134 | 48.3 | 73,361 |
-| Roux full CN | 3.78 | 9.96 | 35.1 | 5.33 | 15.1 | 48.9 | 47.6 | 48,012 |
-| ZZ EOLine | 0.07 | 0.04 | 0.06 | 0.11 | 0.10 | 0.17 | 65.8 | 0 |
-| ZZ EOCross | 0.04 | 0.04 | 0.04 | 0.08 | 0.09 | 0.11 | 66.5 | 0 |
-| Petrus | 48.8 | 1.27 | 13.4 | 76.7 | 2.05 | 16.7 | 51.3 | 7,789 |
-| BLD M2/OP | 0.23 | 0.08 | 0.11 | 2.49 | 0.24 | 0.38 | 222.1 | 0 |
-| BLD Old Pochmann | 0.10 | 0.11 | 0.12 | 0.25 | 0.23 | 0.31 | 359.0 | 0 |
-| Optimal Fast HTM | 563 | 5.72 | 36.8 | 721 | 7.25 | 39.3 | 22.9 | 288,076 |
+| CFOP OLL->PLL | 1.89 | 0.09 | 0.14 | 11.4 | 0.41 | 4.42 | 56.5 | 0 |
+| CFOP 2-look LL | 0.93 | 0.13 | 0.31 | 3.39 | 0.45 | 0.85 | 65.2 | 0 |
+| CFOP COLL->EPLL | 0.46 | 0.13 | 0.20 | 1.74 | 0.43 | 1.28 | 58.5 | 0 |
+| CFOP OLLCP->EPLL | 1.43 | 0.11 | 0.23 | 4.72 | 0.23 | 0.55 | 53.8 | 0 |
+| CFOP ZBLS->ZBLL | 3.66 | 0.08 | 0.15 | 5.40 | 0.26 | 0.82 | 49.4 | 0 |
+| CFOP WV->PLL | 11.1 | 0.09 | 0.11 | 28.1 | 0.22 | 0.37 | 57.1 | 0 |
+| CFOP VHLS->COLL->EPLL | 0.16 | 0.10 | 0.14 | 1.02 | 0.25 | 0.92 | 57.0 | 0 |
+| CFOP full CN | 0.07 | 0.08 | 0.10 | 0.20 | 0.17 | 0.23 | 55.6 | 0 |
+| Roux | 24.7 | 39.5 | 84.9 | 51.3 | 54.5 | 115 | 42.5 | 58,561 |
+| Roux EOLR | 3.83 | 39.8 | 83.5 | 6.64 | 54.2 | 114 | 42.0 | 67,083 |
+| Roux full CN | 7.84 | 29.1 | 123 | 9.41 | 41.1 | 177 | 43.8 | 43,175 |
+| ZZ EOLine | 0.12 | 0.08 | 0.12 | 1.88 | 0.21 | 0.42 | 58.2 | 0 |
+| ZZ EOCross | 0.09 | 0.08 | 0.12 | 0.28 | 0.18 | 0.29 | 55.5 | 0 |
+| Petrus | 27.5 | 2.09 | 13.4 | 46.0 | 3.15 | 21.2 | 47.0 | 5,496 |
+| BLD M2/OP | 0.09 | 0.03 | 0.09 | 1.08 | 0.06 | 0.15 | 222.1 | 0 |
+| BLD Old Pochmann | 0.03 | 0.07 | 0.09 | 0.06 | 0.07 | 0.09 | 359.0 | 0 |
+| Optimal Fast HTM | 198 | 2.38 | 8.23 | 255 | 3.38 | 16.5 | 22.9 | 288,076 |
 
 | Preset | CLI median wall | CLI p95 wall | CLI median reported | Avg HTM | Avg nodes |
 |---|---:|---:|---:|---:|---:|
-| CFOP OLL->PLL | 64.0 | 67.8 | 59.3 | 62.5 | 0 |
-| CFOP 2-look LL | 62.8 | 69.4 | 58.2 | 71.8 | 0 |
-| CFOP COLL->EPLL | 63.6 | 66.5 | 58.9 | 66.1 | 0 |
-| CFOP OLLCP->EPLL | 65.1 | 69.6 | 60.3 | 61.0 | 0 |
-| CFOP ZBLS->ZBLL | 67.3 | 75.4 | 62.5 | 54.4 | 0 |
-| CFOP WV->PLL | 39.2 | 43.9 | 34.9 | 63.5 | 0 |
-| CFOP VHLS->COLL->EPLL | 64.3 | 71.0 | 60.0 | 62.8 | 0 |
-| CFOP full CN | 62.9 | 65.6 | 58.4 | 60.5 | 0 |
-| Roux | 76.7 | 160 | 71.4 | 50.4 | 73,361 |
-| Roux EOLR | 79.6 | 164 | 74.2 | 48.3 | 73,361 |
-| Roux full CN | 68.4 | 95.3 | 63.8 | 47.6 | 48,012 |
-| ZZ EOLine | 36.1 | 37.8 | 31.8 | 65.8 | 0 |
-| ZZ EOCross | 36.3 | 38.0 | 31.8 | 66.5 | 0 |
-| Petrus | 49.9 | 52.8 | 45.6 | 51.3 | 7,789 |
-| BLD M2/OP | 4.15 | 4.24 | 0.29 | 222.1 | 0 |
-| BLD Old Pochmann | 4.23 | 4.69 | 0.32 | 359.0 | 0 |
-| Optimal Fast HTM | 114 | 127 | 5.27 | 22.9 | 288,076 |
+| CFOP OLL->PLL | 23.6 | 25.6 | 21.6 | 56.5 | 0 |
+| CFOP 2-look LL | 23.9 | 25.3 | 21.8 | 65.2 | 0 |
+| CFOP COLL->EPLL | 24.0 | 25.3 | 22.0 | 58.5 | 0 |
+| CFOP OLLCP->EPLL | 24.8 | 26.5 | 22.8 | 53.8 | 0 |
+| CFOP ZBLS->ZBLL | 25.7 | 27.1 | 23.0 | 49.4 | 0 |
+| CFOP WV->PLL | 33.7 | 36.0 | 31.8 | 57.1 | 0 |
+| CFOP VHLS->COLL->EPLL | 23.9 | 24.4 | 21.9 | 57.0 | 0 |
+| CFOP full CN | 24.0 | 25.9 | 22.2 | 55.6 | 0 |
+| Roux | 62.1 | 107 | 60.0 | 42.5 | 58,561 |
+| Roux EOLR | 64.4 | 111 | 61.9 | 42.0 | 67,083 |
+| Roux full CN | 52.0 | 147 | 50.0 | 43.8 | 43,175 |
+| ZZ EOLine | 14.3 | 17.4 | 12.4 | 58.2 | 0 |
+| ZZ EOCross | 14.4 | 16.2 | 12.4 | 55.5 | 0 |
+| Petrus | 21.1 | 31.5 | 19.1 | 47.0 | 5,496 |
+| BLD M2/OP | 1.56 | 1.91 | 0.11 | 222.1 | 0 |
+| BLD Old Pochmann | 1.60 | 2.60 | 0.12 | 359.0 | 0 |
+| Optimal Fast HTM | 45.3 | 52.1 | 3.61 | 22.9 | 288,076 |
 
 ## In-process native vs WASM: proven optimal (short scrambles)
 
 | Preset | Native first | Native median | Native p95 | WASM first | WASM median | WASM p95 | Avg HTM | Avg QTM | Avg nodes |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Optimal Proven HTM | 545 | 0.22 | 545 | 727 | 0.91 | 727 | 7.5 | 10.4 | 49,425 |
-| Optimal Proven QTM | 0.46 | 1.42 | 623 | 0.84 | 2.17 | 909 | 7.6 | 10.4 | 4,820,355 |
+| Optimal Proven HTM | 208 | 0.14 | 208 | 264 | 0.22 | 264 | 7.5 | 10.4 | 49,425 |
+| Optimal Proven QTM | 1.45 | 1.15 | 221 | 0.35 | 0.79 | 323 | 7.6 | 10.4 | 4,820,355 |
 
 | Preset | CLI median wall | CLI p95 wall | CLI median reported | Avg HTM | Avg QTM | Avg nodes |
 |---|---:|---:|---:|---:|---:|---:|
-| Optimal Proven HTM | 106 | 123 | 0.11 | 7.5 | 10.4 | 49,425 |
-| Optimal Proven QTM | 107 | 676 | 1.54 | 7.6 | 10.4 | 4,820,355 |
+| Optimal Proven HTM | 41.0 | 44.5 | 0.05 | 7.5 | 10.4 | 49,425 |
+| Optimal Proven QTM | 41.2 | 268 | 0.78 | 7.6 | 10.4 | 4,820,355 |
 

@@ -54,6 +54,12 @@ MethodResult solvePetrusEO(const Cube& start);
 MethodResult solvePetrusCrossEdge(const Cube& start);
 MethodResult solvePetrusF2L(const Cube& start);
 
+// Multi-solution search: enumerate several valid solutions for an early
+// branching stage (optimal alternatives plus deliberately non-optimal ones).
+enum class BranchStage { Cross, FB, EOLine, EOCross, Petrus222 };
+std::vector<MethodResult> enumerateStageCandidates(BranchStage stage, const Cube& start,
+                                                   int maxCandidates);
+
 // Blindfolded solver (OP edges/corners or M2 edges + OP corners).
 struct BldResult {
     bool ok = false;

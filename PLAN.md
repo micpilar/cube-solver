@@ -230,6 +230,32 @@ only checked off after its tests pass.
 - [x] Create public repo `micpilar/cube-solver`, commit, push, enable Pages via Actions,
       verify https://micpilar.github.io/cube-solver/ loads and solves.
 
+## Step 10 — White-bottom frame, neutrality labels, multi-solution search
+
+- [x] Engine-frame white-bottom default: CFOP/ZZ/Petrus use the z2 (white D /
+      physical U) base frame; Roux uses x2 (left block) or z2 (right block).
+      The 3D view shows white on the bottom by default.
+- [x] Neutrality display choices White / White-Yellow / Full CN backed by
+      canonical config names `fixed`/`opposite`/`full` plus aliases (`white`,
+      `white-yellow`, `wy`, `full-cn`, `cn`, ...), registry labels, JSON
+      `neutralityLabel`, tooltips/help and docs.
+- [x] Single-stage frame selection considers allowed neutrality frames and
+      picks a frame whose precondition holds (Optimal/BLD stay frame 0).
+- [x] Multi-solution search depth `off` / `normal` (up to 4) / `extended` (up
+      to 8), default normal; enumerates alternate and deliberately non-optimal
+      early-stage candidates (CFOP cross, Roux FB, ZZ EOLine/EOCross, Petrus
+      2x2x2), completes/verifies every candidate, falls back on candidate
+      failures and keeps the best verified HTM/QTM solution.
+- [x] Search depth propagated through C++ API, CLI flags/help/JSON,
+      `methods --json`, WASM config/result, worker, web UI selector, result
+      metadata (`best of N candidates`), README and PLAN.
+- [x] Display polish: no colour flashing during cube rotation (render the
+      final rotated frame before snapping cubies and avoid per-sticker shader
+      recompiles).
+- [x] Tests: white-bottom engine frame, neutrality aliases/labels, search-depth
+      candidate monotonicity/verification, CLI JSON/aliases/errors, WASM smoke,
+      Playwright UI checks, soak white-frame goals.
+
 ## Definition of done
 
 - [x] CLI binary built; every listed method and stop point works; verified randomized

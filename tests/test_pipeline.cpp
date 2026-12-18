@@ -78,6 +78,20 @@ bool runSolve(const Cube& c, const PlanConfig& cfg, Solution* outSol = nullptr,
     return true;
 }
 
+int z2Frame() { return nextOrientation(0, makeToken(ROTATION_BASE + 2, 2)); }
+int x2Frame() { return rotationOrientationX2(); }
+int whiteFrameFor(const PlanConfig& cfg) {
+    if (cfg.method == Method::Roux && !cfg.rouxRightBlock) return x2Frame();
+    return z2Frame();
+}
+Cube canonicalWhite(const Cube& physical, const PlanConfig& cfg) {
+    return relabelState(physical, whiteFrameFor(cfg));
+}
+Cube toWhiteFrameInput(const Cube& canonical, const PlanConfig& cfg) {
+    // x2 and z2 are order-2 rotations, so the same conjugation is its inverse.
+    return relabelState(canonical, whiteFrameFor(cfg));
+}
+
 void testPreset(const char* label, const PlanConfig& cfg, int trials) {
     int fails = 0;
     for (int i = 0; i < trials; ++i) {
@@ -286,7 +300,7 @@ int main() {
                                      ": " + err);
                     continue;
                 }
-                Cube res = applyMoves(c, sol.moves);
+                Cube res = canonicalWhite(applyMoves(c, sol.moves), cfg);
                 if (e.goal) {
                     check(e.goal(res), std::string("stop goal not met: ") + e.method + "/" + e.ll +
                                            "/" + e.stop);
@@ -314,7 +328,7 @@ int main() {
                 check(false, std::string("roux stop-after ") + stop + ": " + err);
                 continue;
             }
-            Cube res = applyMoves(c, sol.moves);
+            Cube res = canonicalWhite(applyMoves(c, sol.moves), cfg);
             std::string s = stop;
             if (s == "fb") check(fbSolved(res) && centersSolved(res), "roux fb goal");
             else if (s == "sb") check(fbSolved(res) && sbSolved(res), "roux sb goal");
@@ -332,16 +346,18 @@ int main() {
             Solution sol;
             std::string err;
             check(runSolve(c, cfg, &sol, nullptr, &err, false) &&
-                      eoLineSolved(applyMoves(c, sol.moves)) && centersSolved(applyMoves(c, sol.moves)),
+                      eoLineSolved(canonicalWhite(applyMoves(c, sol.moves), cfg)) &&
+                      centersSolved(canonicalWhite(applyMoves(c, sol.moves), cfg)),
                   "zz eoline stop");
             cfg.zzCross = true;
             cfg.stopAfter = "eocross";
             check(runSolve(c, cfg, &sol, nullptr, &err, false) &&
-                      eoCrossSolved(applyMoves(c, sol.moves)),
+                      eoCrossSolved(canonicalWhite(applyMoves(c, sol.moves), cfg)),
                   "zz eocross stop");
             cfg.stopAfter = "f2l";
             check(runSolve(c, cfg, &sol, nullptr, &err, false) &&
-                      f2lComplete(applyMoves(c, sol.moves)) && allEdgesOriented(applyMoves(c, sol.moves)),
+                      f2lComplete(canonicalWhite(applyMoves(c, sol.moves), cfg)) &&
+                      allEdgesOriented(canonicalWhite(applyMoves(c, sol.moves), cfg)),
                   "zz f2l stop");
         }
         {
@@ -356,7 +372,7 @@ int main() {
                 bool ok = runSolve(c, cfg, &sol, nullptr, &err, false);
                 check(ok, std::string("petrus stop ") + stop + ": " + err);
                 if (!ok) continue;
-                Cube res = applyMoves(c, sol.moves);
+                Cube res = canonicalWhite(applyMoves(c, sol.moves), cfg);
                 std::string s = stop;
                 if (s == "p222")
                     check(res.cp[7] == 7 && res.co[7] == 0 && res.ep[4] == 4 && res.ep[7] == 7 &&
@@ -381,21 +397,22 @@ int main() {
         Solution sol;
         std::string err;
         check(runSolve(cube, cfg, &sol, nullptr, &err, false) &&
-                  crossSolved(applyMoves(cube, sol.moves)),
+                  crossSolved(canonicalWhite(applyMoves(cube, sol.moves), cfg)),
               "single cross: " + err);
 
         // Start from cross-solved state for F2L and LL stages.
         Cube crossSolvedCube = applyMoves(cube, sol.moves);
         cfg.singleStage = "f2l";
         check(runSolve(crossSolvedCube, cfg, &sol, nullptr, &err, false) &&
-                  f2lComplete(applyMoves(crossSolvedCube, sol.moves)),
+                  f2lComplete(canonicalWhite(applyMoves(crossSolvedCube, sol.moves), cfg)),
               "single f2l: " + err);
         Cube f2lCube = applyMoves(crossSolvedCube, sol.moves);
+        Cube f2lCanonical = canonicalWhite(f2lCube, cfg);
 
         const char* ll[] = {"eoll", "ocll", "oll", "cpll", "epll", "pll", "coll", "ollcp", "zbll"};
         for (const char* name : ll) {
             cfg.singleStage = name;
-            Cube cur = f2lCube;
+            Cube cur = f2lCanonical;
             bool ok = true;
             std::string stageErr;
             // Chain into the precondition state with full-plan helper stages.
@@ -427,13 +444,13 @@ int main() {
                 // zbll also needs EO, already handled above
             }
             if (ok) {
-                ok = runSolve(cur, cfg, &sol, nullptr, &err, false);
+                ok = runSolve(toWhiteFrameInput(cur, cfg), cfg, &sol, nullptr, &err, false);
                 stageErr = err;
             }
             if (!ok) {
                 check(false, std::string("single ") + name + ": " + stageErr);
             } else {
-                Cube res = applyMoves(cur, sol.moves);
+                Cube res = canonicalWhite(applyMoves(toWhiteFrameInput(cur, cfg), sol.moves), cfg);
                 if (std::string(name) == "eoll")
                     check(allEdgesOriented(res) || ([&]() {
                               for (int i = 0; i < 4; ++i) if (res.eo[i]) return false;
@@ -473,13 +490,13 @@ int main() {
             cfg = PlanConfig{};
             cfg.singleStage = "zbls";
             check(runSolve(f3, cfg, &sol, nullptr, &err, false) &&
-                      f2lComplete(applyMoves(f3, sol.moves)) &&
-                      allEdgesOriented(applyMoves(f3, sol.moves)),
+                      f2lComplete(canonicalWhite(applyMoves(f3, sol.moves), cfg)) &&
+                      allEdgesOriented(canonicalWhite(applyMoves(f3, sol.moves), cfg)),
                   "single zbls: " + err);
             cfg.singleStage = "vhls";
             bool vhOk = runSolve(f3, cfg, &sol, nullptr, &err, false);
             if (vhOk) {
-                Cube res = applyMoves(f3, sol.moves);
+                Cube res = canonicalWhite(applyMoves(f3, sol.moves), cfg);
                 check(f2lComplete(res) && allEdgesOriented(res), "vhls goal");
             }
             // VHLS may legitimately miss for pair not in a VHLS configuration;
@@ -498,9 +515,9 @@ int main() {
             check(f3e.ok, "f2l3eo prep: " + f3e.error);
             Cube eo3 = applyMoves(eo, f3e.moves);
             cfg.singleStage = "wv";
-            bool wvOk = runSolve(eo3, cfg, &sol, nullptr, &err, false);
+            bool wvOk = runSolve(toWhiteFrameInput(eo3, cfg), cfg, &sol, nullptr, &err, false);
             if (wvOk) {
-                Cube res = applyMoves(eo3, sol.moves);
+                Cube res = canonicalWhite(applyMoves(toWhiteFrameInput(eo3, cfg), sol.moves), cfg);
                 check(f2lComplete(res) && allEdgesOriented(res) && allCornersOriented(res), "wv goal");
             } else {
                 // Not every EO last-pair state is a WVLS case; WVLS single-stage
@@ -519,22 +536,144 @@ int main() {
             bool ok = s.start(mixed, cfg, &e);
             // Very unlikely that a random scramble already has a cross; if it
             // does, only check the error path when not cross-solved.
-            if (!crossSolved(mixed)) check(!ok && !e.empty(), "single f2l precondition should fail");
+            if (!crossSolved(canonicalWhite(mixed, cfg)))
+                check(!ok && !e.empty(), "single f2l precondition should fail");
             cfg.singleStage = "oll";
             Cube notF2L = randomCube();
-            if (!f2lComplete(notF2L))
+            if (!f2lComplete(canonicalWhite(notF2L, cfg)))
                 check(!s.start(notF2L, cfg, &e), "single oll precondition should fail");
             cfg.singleStage = "coll";
             // F2L done but edges unoriented (construct from f2lCube if EO not done)
             Cube f2lNoEo = f2lCube;
-            if (!allEdgesOriented(f2lNoEo))
+            if (!allEdgesOriented(canonicalWhite(f2lNoEo, cfg)))
                 check(!s.start(f2lNoEo, cfg, &e) && e.find("edges oriented") != std::string::npos,
                       "coll precondition should mention edges oriented: " + e);
             cfg.singleStage = "sb";
             Cube noFb = randomCube();
-            if (!fbSolved(noFb)) check(!s.start(noFb, cfg, &e), "sb precondition should fail");
+            if (!fbSolved(canonicalWhite(noFb, cfg)))
+                check(!s.start(noFb, cfg, &e), "sb precondition should fail");
             cfg.singleStage = "definitely_unknown";
             check(!s.start(Cube::solved(), cfg, &e), "unknown single stage should fail");
+        }
+    }
+
+    // ---- White-bottom engine frame, neutrality aliases and labels ----
+    {
+        Neutrality n = Neutrality::Full;
+        check(parseNeutralityName("white", n) && n == Neutrality::Fixed, "alias white");
+        check(parseNeutralityName("white-bottom", n) && n == Neutrality::Fixed, "alias white-bottom");
+        check(parseNeutralityName("white-yellow", n) && n == Neutrality::Opposite,
+              "alias white-yellow");
+        check(parseNeutralityName("wy", n) && n == Neutrality::Opposite, "alias wy");
+        check(parseNeutralityName("full-cn", n) && n == Neutrality::Full, "alias full-cn");
+        check(parseNeutralityName("cn", n) && n == Neutrality::Full, "alias cn");
+        check(std::string(neutralityLabel(Neutrality::Fixed)) == "White" &&
+                  std::string(neutralityLabel(Neutrality::Opposite)) == "White-Yellow" &&
+                  std::string(neutralityLabel(Neutrality::Full)) == "Full CN",
+              "neutrality labels");
+        SearchDepth d = SearchDepth::Extended;
+        check(parseSearchDepthName("off", d) && d == SearchDepth::Off, "depth off");
+        check(parseSearchDepthName("1", d) && d == SearchDepth::Normal, "depth numeric 1");
+        check(parseSearchDepthName("extended", d) && d == SearchDepth::Extended, "depth extended");
+        check(parseSearchDepthName("2", d) && d == SearchDepth::Extended, "depth numeric 2");
+
+        // U alone leaves the physical D (yellow) cross solved while
+        // scrambling the physical U (white) cross. With fixed White
+        // neutrality the engine must still work in the white-bottom frame,
+        // so a cross-only solve cannot be empty.
+        Cube onlyU = applyMoves(Cube::solved(), {makeToken(0, 1)});
+        PlanConfig white;
+        white.method = Method::CFOP;
+        white.stopAfter = "cross";
+        white.searchDepth = SearchDepth::Off;
+        Solution sol;
+        std::string err;
+        check(runSolve(onlyU, white, &sol, nullptr, &err, false),
+              "white stop cross solve: " + err);
+        check(!sol.moves.empty(),
+              "fixed White must solve the white cross, not skip due to solved yellow cross");
+        check(crossSolved(canonicalWhite(applyMoves(onlyU, sol.moves), white)),
+              "fixed White reaches white cross goal in engine frame");
+
+        PlanConfig opposite = white;
+        opposite.neutrality = Neutrality::Opposite;
+        check(runSolve(onlyU, opposite, &sol, nullptr, &err, false),
+              "white-yellow stop cross solve: " + err);
+        check(sol.moves.empty(), "White-Yellow chooses the already solved yellow cross");
+        PlanConfig full = white;
+        full.neutrality = Neutrality::Full;
+        check(runSolve(onlyU, full, &sol, nullptr, &err, false) && sol.moves.empty(),
+              "Full CN chooses the already solved yellow cross");
+
+        PlanConfig single = white;
+        single.stopAfter = "";
+        single.singleStage = "cross";
+        check(runSolve(onlyU, single, &sol, nullptr, &err, false), "single white cross: " + err);
+        check(!sol.moves.empty() &&
+                  crossSolved(canonicalWhite(applyMoves(onlyU, sol.moves), single)),
+              "single-stage cross uses the white-bottom frame");
+    }
+
+    // ---- Multi-solution search depth ----
+    {
+        auto checkDepth = [&](Method method, BranchStage branch, const char* name) {
+            Cube cube = randomCube();
+            PlanConfig cfg;
+            cfg.method = method;
+            int htm[3] = {0, 0, 0};
+            int solvedCount[3] = {0, 0, 0};
+            const SearchDepth depths[3] = {SearchDepth::Off, SearchDepth::Normal,
+                                           SearchDepth::Extended};
+            for (int i = 0; i < 3; ++i) {
+                cfg.searchDepth = depths[i];
+                SolveSession s;
+                std::string err;
+                std::vector<Progress> events;
+                s.onProgress = [&](const Progress& p) { events.push_back(p); };
+                check(s.start(cube, cfg, &err), std::string(name) + " start: " + err);
+                SolveStatus st = SolveStatus::Running;
+                int guard = 0;
+                while (st == SolveStatus::Running && ++guard < 1000) st = s.step(2000000);
+                check(st == SolveStatus::Done, std::string(name) + " done: " + s.error());
+                if (st != SolveStatus::Done) return;
+                const Solution& sol = s.solution();
+                check(sol.ok && sol.verified && applyMoves(cube, sol.moves).isSolved(),
+                      std::string(name) + " verified");
+                check(!events.empty() && events.back().kind == "done" &&
+                          events.back().done && !events.back().cancelled,
+                      std::string(name) + " final progress");
+                htm[i] = sol.htm;
+                solvedCount[i] = events.back().solutions;
+                if (depths[i] == SearchDepth::Off)
+                    check(solvedCount[i] == 1, std::string(name) + " off candidates");
+                else
+                    check(solvedCount[i] >= 2 &&
+                              solvedCount[i] <= (depths[i] == SearchDepth::Normal ? 4 : 8),
+                          std::string(name) + " search candidates range");
+                if (depths[i] == SearchDepth::Extended)
+                    check(solvedCount[i] >= solvedCount[1],
+                          std::string(name) + " extended tries at least as many as normal");
+            }
+            check(htm[1] <= htm[0] && htm[2] <= htm[1],
+                  std::string(name) + " best HTM improves monotonically with depth");
+            (void)branch;
+        };
+        checkDepth(Method::CFOP, BranchStage::Cross, "depth cfop");
+        checkDepth(Method::Roux, BranchStage::FB, "depth roux");
+        checkDepth(Method::ZZ, BranchStage::EOLine, "depth zz");
+        checkDepth(Method::Petrus, BranchStage::Petrus222, "depth petrus");
+
+        Cube cube = randomCube();
+        std::vector<MethodResult> cands =
+            enumerateStageCandidates(BranchStage::Cross, cube, 4);
+        check(cands.size() >= 2 && cands.size() <= 4, "cross candidate count");
+        std::vector<std::string> algs;
+        for (const auto& c : cands) {
+            Cube after = applyMoves(cube, c.moves);
+            check(c.ok && crossSolved(after) && centersSolved(after), "cross candidate goal");
+            for (const auto& a : algs)
+                check(a != formatAlg(c.moves), "cross candidates deduplicated");
+            algs.push_back(formatAlg(c.moves));
         }
     }
 

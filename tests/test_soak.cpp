@@ -47,6 +47,15 @@ Cube randomCube(int lenMin, int lenMax) {
     return c;
 }
 
+int soakWhiteFrame(const PlanConfig& cfg) {
+    if (cfg.method == Method::Roux && !cfg.rouxRightBlock) return rotationOrientationX2();
+    return nextOrientation(0, makeToken(ROTATION_BASE + 2, 2));
+}
+Cube soakCanonicalWhite(const Cube& physical, const PlanConfig& cfg) {
+    if (cfg.method == Method::Optimal || cfg.method == Method::BLD) return physical;
+    return relabelState(physical, soakWhiteFrame(cfg));
+}
+
 int gFailures = 0;
 int gChecks = 0;
 void check(bool cond, const std::string& msg) {
@@ -396,7 +405,6 @@ bool goalPetrus223(const Cube& c) {
 std::vector<StopCase> makeStopCases() {
     std::vector<StopCase> v;
     auto add = [&](const char* label, PlanConfig c, bool (*goal)(const Cube&)) {
-        c.stopAfter = "";
         v.push_back({label, std::move(c), goal});
     };
     // CFOP stops
@@ -467,7 +475,7 @@ void testStopAfter(int trialsPerCase) {
                 check(false, err);
                 continue;
             }
-            Cube res = applyMoves(cube, r.sol.moves);
+            Cube res = soakCanonicalWhite(applyMoves(cube, r.sol.moves), sc.cfg);
             if (!sc.goal(res)) {
                 check(false, ctx + ": stop goal not met");
                 continue;
@@ -485,22 +493,23 @@ void testSingleStagePreconditions() {
     for (int i = 0; i < 40; ++i) {
         Cube cube = randomCube(14, 24);
         PlanConfig cfg;
+        Cube cw = soakCanonicalWhite(cube, cfg);
         cfg.singleStage = "f2l";
-        if (!crossSolved(cube)) {
+        if (!crossSolved(cw)) {
             SolveSession s;
             std::string err;
             check(!s.start(cube, cfg, &err) && !err.empty(), "single f2l precondition");
             ++checked;
         }
         cfg.singleStage = "oll";
-        if (!f2lComplete(cube)) {
+        if (!f2lComplete(cw)) {
             SolveSession s;
             std::string err;
             check(!s.start(cube, cfg, &err) && !err.empty(), "single oll precondition");
             ++checked;
         }
         cfg.singleStage = "sb";
-        if (!fbSolved(cube)) {
+        if (!fbSolved(cw)) {
             SolveSession s;
             std::string err;
             check(!s.start(cube, cfg, &err) && !err.empty(), "single sb precondition");
@@ -522,7 +531,7 @@ void testSingleStagePreconditions() {
             check(false, "single cross solve: " + r.err);
             continue;
         }
-        check(crossSolved(applyMoves(cube, r.sol.moves)) && r.sol.verified,
+        check(crossSolved(soakCanonicalWhite(applyMoves(cube, r.sol.moves), cfg)) && r.sol.verified,
               "single cross reaches cross goal");
         ++checked;
     }

@@ -19,6 +19,7 @@ import type {
   ProgressEvent,
   SolveConfig,
   SolveResult,
+  SearchDepth,
 } from './types';
 import {
   byId,
@@ -152,6 +153,7 @@ let methodsRegistry: MethodsRegistry | null = null;
 const state = {
   method: 'cfop' as MethodId,
   neutrality: 'fixed' as Neutrality,
+  searchDepth: 'normal' as SearchDepth,
   rouxRightBlock: false,
   metric: 'HTM' as 'HTM' | 'QTM',
   optimalMode: 'fast' as 'fast' | 'optimal',
@@ -209,6 +211,7 @@ function getConfig(): SolveConfig {
   return {
     method: state.method,
     neutrality: state.neutrality,
+    searchDepth: state.searchDepth,
     rouxRightBlock: state.rouxRightBlock,
     metric: state.metric,
     optimalMode: state.optimalMode,
@@ -1383,6 +1386,12 @@ function attachEventListeners(): void {
   const neutralitySelect = byId<HTMLSelectElement>('neutralitySelect');
   neutralitySelect.addEventListener('change', () => {
     state.neutrality = neutralitySelect.value as Neutrality;
+    onConfigChanged();
+  });
+  const searchDepthSelect = byId<HTMLSelectElement>('searchDepthSelect');
+  searchDepthSelect.value = state.searchDepth;
+  searchDepthSelect.addEventListener('change', () => {
+    state.searchDepth = searchDepthSelect.value as SearchDepth;
     onConfigChanged();
   });
   const llPlanSelect = byId<HTMLSelectElement>('llPlanSelect');

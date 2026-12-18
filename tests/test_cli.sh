@@ -108,6 +108,10 @@ ids = [m['id'] for m in d['methods']]
 assert ids == ['optimal', 'cfop', 'roux', 'zz', 'petrus', 'bld'], ids
 assert len(d['singleStages']) >= 25
 assert 'zbll' in d['llPlans'] and 'coll_epll' in d['llPlans']
+assert d.get('neutralityLabels', {}).get('fixed') == 'White'
+assert d.get('neutralityLabels', {}).get('opposite') == 'White-Yellow'
+assert d.get('neutralityLabels', {}).get('full') == 'Full CN'
+assert d.get('searchDepths') == ['off', 'normal', 'extended']
 PY
 pass "methods --json"
 run_expect 0 "$BIN" methods
@@ -140,6 +144,31 @@ check_result "$TMP/cfop_custom.json" cfop true stage=eoll stage=ocll stage=cpll 
 
 solve_json cfop_cn --method cfop --neutrality full
 check_result "$TMP/cfop_cn.json" cfop true neutrality=full
+
+solve_json cfop_white_yellow --method cfop --neutrality white-yellow --search-depth extended
+check_result "$TMP/cfop_white_yellow.json" cfop true neutrality=opposite
+python3 - "$TMP/cfop_white_yellow.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['neutralityLabel'] == 'White-Yellow', d.get('neutralityLabel')
+assert d['searchDepth'] == 'extended', d.get('searchDepth')
+assert d['solutionsFound'] >= 2, d.get('solutionsFound')
+assert any(s['id'] == 'cross' for s in d['stages'])
+PY
+pass "neutrality alias + extended search JSON metadata"
+
+solve_json cfop_search_off --method cfop --search-depth off
+check_result "$TMP/cfop_search_off.json" cfop true
+python3 - "$TMP/cfop_search_off.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['searchDepth'] == 'off' and d['solutionsFound'] == 1, (d.get('searchDepth'), d.get('solutionsFound'))
+PY
+pass "search-depth off is single candidate"
+
+"$BIN" solve "U" --method cfop --neutrality white --stop-after cross --search-depth off --json --progress none --cache-dir "$CACHE" >"$TMP/cfop_white_cross_u.json" 2>"$TMP/cfop_white_cross_u.err" || fail "solve white cross U"
+check_result "$TMP/cfop_white_cross_u.json" cfop false stage_seq=cross neutrality=fixed neutralityLabel=White
+pass "fixed White solves white cross in engine frame (non-empty for U scramble)"
 
 solve_json roux --method roux
 check_result "$TMP/roux.json" roux true stage=fb stage=sb stage=cmll stage=lse_l4e
@@ -268,6 +297,10 @@ pass "--no-progress silent stderr"
 # --- exit codes ---
 run_expect 2 "$BIN" solve "$SCRAMBLE" --method nope --progress none
 pass "exit 2 unknown method"
+run_expect 2 "$BIN" solve "$SCRAMBLE" --method cfop --search-depth bogus --progress none
+pass "exit 2 invalid search depth"
+run_expect 2 "$BIN" solve "$SCRAMBLE" --method cfop --neutrality bogus --progress none
+pass "exit 2 invalid neutrality"
 run_expect 2 "$BIN" solve "$SCRAMBLE" --method cfop --ll-plan bogus --progress none
 pass "exit 2 invalid ll-plan"
 run_expect 2 "$BIN" solve "$SCRAMBLE" --method cfop --ll-plan custom --custom-chain "zbll,eoll" --progress none

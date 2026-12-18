@@ -1,9 +1,11 @@
 export type MethodId = 'optimal' | 'cfop' | 'roux' | 'zz' | 'petrus' | 'bld';
 export type Neutrality = 'fixed' | 'opposite' | 'full';
+export type SearchDepth = 'off' | 'normal' | 'extended';
 
 export interface SolveConfig {
   method: MethodId;
   neutrality: Neutrality;
+  searchDepth: SearchDepth;
   rouxRightBlock: boolean;
   metric: 'HTM' | 'QTM';
   optimalMode: 'fast' | 'optimal';
@@ -89,6 +91,8 @@ export interface SolveResult {
   exitCode?: number;
   method?: string;
   neutrality?: string;
+  neutralityLabel?: string;
+  searchDepth?: string;
   singleStage?: string;
   stopAfter?: string;
   inputFacelets?: string;
@@ -101,6 +105,7 @@ export interface SolveResult {
   moveCount?: number;
   elapsedMs?: number;
   nodes?: number;
+  solutionsFound?: number;
   nodesPerSec?: number;
   solution?: string;
   plan?: string[];
@@ -120,6 +125,8 @@ export interface MethodInfo {
 export interface MethodsRegistry {
   version: string;
   neutrality: string[];
+  neutralityLabels?: Record<string, string>;
+  searchDepths?: string[];
   llPlans: string[];
   customTokens: string[];
   methods: MethodInfo[];

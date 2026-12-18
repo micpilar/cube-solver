@@ -1021,14 +1021,46 @@ const char* neutralityName(Neutrality n) {
     }
     return "fixed";
 }
+const char* neutralityLabel(Neutrality n) {
+    switch (n) {
+    case Neutrality::Fixed: return "White";
+    case Neutrality::Opposite: return "White-Yellow";
+    case Neutrality::Full: return "Full CN";
+    }
+    return "White";
+}
 bool parseNeutralityName(const std::string& s, Neutrality& out) {
     std::string low;
     for (char ch : s) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-    if (low == "fixed" || low == "none" || low == "off") out = Neutrality::Fixed;
-    else if (low == "opposite" || low == "opp" || low == "half") out = Neutrality::Opposite;
+    if (low == "fixed" || low == "none" || low == "off" || low == "white" ||
+        low == "white-only" || low == "white_bottom" || low == "white-bottom")
+        out = Neutrality::Fixed;
+    else if (low == "opposite" || low == "opp" || low == "half" || low == "white-yellow" ||
+             low == "white/yellow" || low == "whiteyellow" || low == "white_yellow" || low == "wy")
+        out = Neutrality::Opposite;
     else if (low == "full" || low == "cn" || low == "colour-neutral" ||
-             low == "color-neutral")
+             low == "color-neutral" || low == "full-cn" || low == "fullcn")
         out = Neutrality::Full;
+    else return false;
+    return true;
+}
+const char* searchDepthName(SearchDepth d) {
+    switch (d) {
+    case SearchDepth::Off: return "off";
+    case SearchDepth::Normal: return "normal";
+    case SearchDepth::Extended: return "extended";
+    }
+    return "off";
+}
+bool parseSearchDepthName(const std::string& s, SearchDepth& out) {
+    std::string low;
+    for (char ch : s) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    if (low == "off" || low == "none" || low == "0" || low == "single") out = SearchDepth::Off;
+    else if (low == "normal" || low == "1" || low == "standard" || low == "quick")
+        out = SearchDepth::Normal;
+    else if (low == "extended" || low == "2" || low == "deep" || low == "thorough" ||
+             low == "max")
+        out = SearchDepth::Extended;
     else return false;
     return true;
 }
@@ -1109,6 +1141,8 @@ std::string describeMethodsJson() {
     o << "{\n";
     o << "  \"version\": \"1.0\",\n";
     o << "  \"neutrality\": [\"fixed\", \"opposite\", \"full\"],\n";
+    o << "  \"neutralityLabels\": {\"fixed\":\"White\",\"opposite\":\"White-Yellow\",\"full\":\"Full CN\"},\n";
+    o << "  \"searchDepths\": [\"off\", \"normal\", \"extended\"],\n";
     o << "  \"llPlans\": [\"oll_pll\", \"coll_epll\", \"ollcp_epll\", \"zbll\", \"zbls_zbll\", \"wv\", \"vhls\", \"custom\"],\n";
     o << "  \"customTokens\": [\"eoll\", \"ocll\", \"oll\", \"cpll\", \"epll\", \"pll\", \"coll\", \"ollcp\", \"zbls\", \"zbll\", \"wv\", \"vhls\"],\n";
     o << "  \"methods\": [\n";
@@ -1117,19 +1151,19 @@ std::string describeMethodsJson() {
     o << "    {\"id\":\"cfop\",\"name\":\"CFOP\",\"description\":\"Cross, F2L and customisable last layer (OLL/PLL, COLL, OLLCP, ZBLS/ZBLL, WV, VHLS).\","
          "\"stages\":[\"cross\",\"f2l\",\"f2l3\",\"eoll\",\"ocll\",\"oll\",\"cpll\",\"epll\",\"pll\",\"wv\",\"zbls\",\"zbll\",\"coll\",\"ollcp\",\"vhls\"],"
          "\"stopAfter\":[\"cross\",\"f2l\",\"f2l3\",\"f2l_last\",\"eoll\",\"ocll\",\"oll\",\"cpll\",\"epll\",\"pll\",\"wv\",\"zbls\",\"zbll\",\"coll\",\"ollcp\",\"vhls\"],"
-         "\"options\":[\"neutrality\",\"llPlan\",\"ollLooks\",\"pllLooks\",\"customChain\"]},\n";
+         "\"options\":[\"neutrality\",\"searchDepth\",\"llPlan\",\"ollLooks\",\"pllLooks\",\"customChain\"]},\n";
     o << "    {\"id\":\"roux\",\"name\":\"Roux\",\"description\":\"First block, second block, CMLL and <M,U> LSE (with split 4a/4b/4c or EOLR).\","
          "\"stages\":[\"fb\",\"sb\",\"cmll\",\"lse_eo\",\"lse_ulur\",\"eolr\",\"lse_l4e\"],"
          "\"stopAfter\":[\"fb\",\"sb\",\"cmll\",\"lse_eo\",\"lse_ulur\",\"eolr\",\"lse_l4e\",\"lse\"],"
-         "\"options\":[\"neutrality\",\"rouxRightBlock\",\"rouxEolr\"]},\n";
+         "\"options\":[\"neutrality\",\"searchDepth\",\"rouxRightBlock\",\"rouxEolr\"]},\n";
     o << "    {\"id\":\"zz\",\"name\":\"ZZ\",\"description\":\"EOLine or EOCross, EO-preserving F2L and last-layer options (OLL/PLL, COLL, OLLCP, ZBLL, WV, ZBLS).\","
          "\"stages\":[\"eoline\",\"eocross\",\"f2l\",\"f2l3\",\"f2l_last\",\"eoll\",\"ocll\",\"oll\",\"cpll\",\"epll\",\"pll\",\"wv\",\"zbls\",\"zbll\",\"coll\",\"ollcp\",\"vhls\"],"
          "\"stopAfter\":[\"eoline\",\"eocross\",\"f2l\",\"f2l3\",\"f2l_last\",\"eoll\",\"ocll\",\"oll\",\"cpll\",\"epll\",\"pll\",\"wv\",\"zbls\",\"zbll\",\"coll\",\"ollcp\",\"vhls\"],"
-         "\"options\":[\"neutrality\",\"zzCross\",\"llPlan\",\"ollLooks\",\"pllLooks\",\"customChain\"]},\n";
+         "\"options\":[\"neutrality\",\"searchDepth\",\"zzCross\",\"llPlan\",\"ollLooks\",\"pllLooks\",\"customChain\"]},\n";
     o << "    {\"id\":\"petrus\",\"name\":\"Petrus\",\"description\":\"2x2x2 block, 2x2x3 block, EO, F2L and last-layer options.\","
          "\"stages\":[\"p222\",\"p223\",\"eo\",\"cross_edge\",\"f2l\",\"f2l3\",\"f2l_last\",\"eoll\",\"ocll\",\"oll\",\"cpll\",\"epll\",\"pll\",\"wv\",\"zbls\",\"zbll\",\"coll\",\"ollcp\",\"vhls\"],"
          "\"stopAfter\":[\"p222\",\"p223\",\"eo\",\"cross_edge\",\"f2l\",\"f2l3\",\"f2l_last\",\"eoll\",\"ocll\",\"oll\",\"cpll\",\"epll\",\"pll\",\"wv\",\"zbls\",\"zbll\",\"coll\",\"ollcp\",\"vhls\"],"
-         "\"options\":[\"neutrality\",\"llPlan\",\"ollLooks\",\"pllLooks\",\"customChain\"]},\n";
+         "\"options\":[\"neutrality\",\"searchDepth\",\"llPlan\",\"ollLooks\",\"pllLooks\",\"customChain\"]},\n";
     o << "    {\"id\":\"bld\",\"name\":\"Blindfolded\",\"description\":\"Old Pochmann or M2 edges + OP corners with Speffz memo and grouped execution.\","
          "\"stages\":[\"bld\"],\"stopAfter\":[\"bld\"],\"options\":[\"bldM2Edges\"]}\n";
     o << "  ],\n";
@@ -1173,6 +1207,29 @@ struct SolveSession::Impl {
     SolveStatus finalStatus = SolveStatus::Running;
     std::string error;
     std::unique_ptr<KociembaSession> kociemba;
+
+    // Multi-solution search state.
+    struct BranchCandidate {
+        std::vector<int> moves;
+        std::string note;
+        uint64_t nodes = 0;
+    };
+    Cube canonicalStart;
+    bool branchInitialized = false;
+    bool branchActive = false;
+    std::vector<BranchCandidate> branchCandidates;
+    size_t branchIndex = 0;
+    size_t verifiedSolutions = 0;
+    bool haveBest = false;
+    std::vector<StageReport> bestReports;
+    std::vector<int> bestPhysicalMoves;
+    BldResult bestBld;
+    bool bestHasBld = false;
+    int bestHtm = 0;
+    int bestQtm = 0;
+    size_t bestMoves = 0;
+    uint64_t bestNodes = 0;
+    std::string lastBranchError;
 
     void emit() {
         progress.elapsedMs = timer.ms();
@@ -1280,20 +1337,231 @@ struct SolveSession::Impl {
         return SolveStatus::Done;
     }
 
+    bool shouldBranch() const {
+        if (cfg.searchDepth == SearchDepth::Off || plan.stages.empty()) return false;
+        switch (plan.stages.front().kind) {
+        case SK_Cross:
+        case SK_FB:
+        case SK_EOLine:
+        case SK_EOCross:
+        case SK_P222:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    static bool branchStageForKind(int kind, BranchStage& out) {
+        switch (kind) {
+        case SK_Cross: out = BranchStage::Cross; return true;
+        case SK_FB: out = BranchStage::FB; return true;
+        case SK_EOLine: out = BranchStage::EOLine; return true;
+        case SK_EOCross: out = BranchStage::EOCross; return true;
+        case SK_P222: out = BranchStage::Petrus222; return true;
+        default: return false;
+        }
+    }
+
+    void loadBranchCandidate(size_t idx) {
+        branchIndex = idx;
+        const BranchCandidate& bc = branchCandidates[idx];
+        cur = applyMoves(canonicalStart, bc.moves);
+        reports.clear();
+        physicalMoves.clear();
+        nextStage = 1;
+        StageOutcome out;
+        out.ok = true;
+        out.moves = bc.moves;
+        out.note = bc.note;
+        out.nodes = bc.nodes;
+        appendStageReport(plan.stages[0], out, 0.0, false);
+    }
+
+    SolveStatus branchCandidateFailed(const std::string& msg) {
+        if (!branchActive) return fail(msg);
+        lastBranchError = msg;
+        size_t failedIdx = branchIndex;
+        if (branchIndex + 1 < branchCandidates.size()) {
+            loadBranchCandidate(branchIndex + 1);
+            progress.kind = "stage";
+            progress.stageId = plan.stages[0].id;
+            progress.stageName = plan.stages[0].name;
+            progress.phase = "done";
+            progress.message = "candidate " + std::to_string(failedIdx + 1) + "/" +
+                               std::to_string(branchCandidates.size()) +
+                               " failed; trying candidate " + std::to_string(branchIndex + 1) +
+                               "/" + std::to_string(branchCandidates.size());
+            progress.stageIndex = 1;
+            progress.stageCount = static_cast<int>(plan.stages.size());
+            progress.nodes = totalNodes;
+            progress.solutions = static_cast<int>(verifiedSolutions);
+            progress.done = false;
+            progress.cancelled = false;
+            emit();
+            return SolveStatus::Running;
+        }
+        if (haveBest) return finishBranchBest();
+        return fail(msg);
+    }
+
+    SolveStatus finishBranchBest() {
+        reports = bestReports;
+        physicalMoves = bestPhysicalMoves;
+        bld = bestBld;
+        hasBld = bestHasBld;
+        solution = Solution{};
+        solution.ok = true;
+        solution.stages = reports;
+        solution.moves = physicalMoves;
+        solution.htm = bestHtm;
+        solution.qtm = bestQtm;
+        solution.verified = true;
+        solution.nodes = bestNodes;
+        solution.elapsedMs = timer.ms();
+        finished = true;
+        finalStatus = SolveStatus::Done;
+        const PlanStage& last = plan.stages.back();
+        progress.kind = "done";
+        progress.stageId = last.id;
+        progress.stageName = last.name;
+        progress.phase = "complete";
+        progress.message = "verified; best of " + std::to_string(branchCandidates.size()) +
+                           " searched candidates (" + std::to_string(verifiedSolutions) +
+                           " solved)";
+        progress.stageIndex = static_cast<int>(plan.stages.size());
+        progress.stageCount = static_cast<int>(plan.stages.size());
+        progress.nodes = totalNodes;
+        progress.solutions = static_cast<int>(verifiedSolutions);
+        progress.done = true;
+        progress.cancelled = false;
+        progress.elapsedMs = solution.elapsedMs;
+        emit();
+        return SolveStatus::Done;
+    }
+
+    std::string verifyCurrentTrajectory() const {
+        if (reports.empty()) return "internal error: empty stage report";
+        const PlanStage& last = plan.stages.back();
+        Cube physicalResult = applyMoves(startOriginal, physicalMoves);
+        Cube canonicalResult = relabelState(physicalResult, frame);
+        if (!stageGoal(last, canonicalResult))
+            return "verification failed for final stage '" + last.id + "'";
+        if (!stageGoal(last, cur))
+            return "verification failed for internal state at stage '" + last.id + "'";
+        bool solvedGoal = last.kind == SK_Optimal || last.kind == SK_BLD || last.kind == SK_EPLL ||
+                          last.kind == SK_PLL || last.kind == SK_ZBLL || last.kind == SK_LSE_L4E;
+        if (solvedGoal && !physicalResult.isSolved())
+            return "final solution did not solve the cube";
+        return {};
+    }
+
+    SolveStatus evaluateBranchCandidate() {
+        if (cancelled) return finishCancel();
+        std::string verr = verifyCurrentTrajectory();
+        if (!verr.empty()) return branchCandidateFailed(verr);
+        int htm = countHTM(physicalMoves);
+        int qtm = countQTM(physicalMoves);
+        uint64_t nodes = 0;
+        for (const auto& r : reports) nodes += r.nodes;
+        ++verifiedSolutions;
+        bool better = !haveBest || htm < bestHtm ||
+                      (htm == bestHtm &&
+                       (qtm < bestQtm ||
+                        (qtm == bestQtm && physicalMoves.size() < bestMoves)));
+        if (better) {
+            haveBest = true;
+            bestReports = reports;
+            bestPhysicalMoves = physicalMoves;
+            bestBld = bld;
+            bestHasBld = hasBld;
+            bestHtm = htm;
+            bestQtm = qtm;
+            bestMoves = physicalMoves.size();
+            bestNodes = nodes;
+        }
+        size_t verifiedIdx = branchIndex;
+        if (branchIndex + 1 < branchCandidates.size()) {
+            loadBranchCandidate(branchIndex + 1);
+            progress.kind = "stage";
+            progress.stageId = plan.stages[0].id;
+            progress.stageName = plan.stages[0].name;
+            progress.phase = "done";
+            progress.message = "verified candidate " + std::to_string(verifiedIdx + 1) + "/" +
+                               std::to_string(branchCandidates.size()) +
+                               " (best " + std::to_string(bestHtm) + " HTM); trying candidate " +
+                               std::to_string(branchIndex + 1) + "/" +
+                               std::to_string(branchCandidates.size());
+            progress.stageIndex = 1;
+            progress.stageCount = static_cast<int>(plan.stages.size());
+            progress.nodes = totalNodes;
+            progress.solutions = static_cast<int>(verifiedSolutions);
+            progress.done = false;
+            progress.cancelled = false;
+            emit();
+            return SolveStatus::Running;
+        }
+        if (!haveBest)
+            return fail(lastBranchError.empty() ? "all search candidates failed" : lastBranchError);
+        return finishBranchBest();
+    }
+
     SolveStatus runNonOptimalStage() {
         if (cancelled) return finishCancel();
         if (cfg.timeLimitMs > 0 && timer.ms() > static_cast<double>(cfg.timeLimitMs))
             return fail("time limit exceeded");
         if (cfg.nodeLimit > 0 && totalNodes >= cfg.nodeLimit)
             return fail("node limit exceeded");
+
+        if (!branchInitialized && shouldBranch()) {
+            branchInitialized = true;
+            BranchStage bs = BranchStage::Cross;
+            if (branchStageForKind(plan.stages.front().kind, bs)) {
+                int maxCandidates = cfg.searchDepth == SearchDepth::Extended ? 8 : 4;
+                std::vector<MethodResult> cands =
+                    enumerateStageCandidates(bs, canonicalStart, maxCandidates);
+                if (!cands.empty()) {
+                    branchActive = true;
+                    branchCandidates.clear();
+                    for (auto& c : cands) {
+                        BranchCandidate bc;
+                        bc.moves = std::move(c.moves);
+                        bc.note = c.note;
+                        bc.nodes = c.nodes;
+                        branchCandidates.push_back(std::move(bc));
+                    }
+                    loadBranchCandidate(0);
+                    progress.kind = "stage";
+                    progress.stageId = plan.stages[0].id;
+                    progress.stageName = plan.stages[0].name;
+                    progress.phase = "done";
+                    progress.message = "candidate 1/" +
+                                       std::to_string(branchCandidates.size()) +
+                                       ": completed " + plan.stages[0].name;
+                    progress.stageIndex = 1;
+                    progress.stageCount = static_cast<int>(plan.stages.size());
+                    progress.nodes = totalNodes;
+                    progress.solutions = 0;
+                    progress.done = false;
+                    progress.cancelled = false;
+                    emit();
+                    if (plan.stages.size() <= 1) return evaluateBranchCandidate();
+                    return SolveStatus::Running;
+                }
+            }
+        }
+        if (branchActive && nextStage >= plan.stages.size()) return evaluateBranchCandidate();
         if (nextStage >= plan.stages.size()) return finishSuccess();
 
         PlanStage st = plan.stages[nextStage];
+        std::string candPrefix;
+        if (branchActive)
+            candPrefix = "candidate " + std::to_string(branchIndex + 1) + "/" +
+                         std::to_string(branchCandidates.size()) + ": ";
         progress.kind = "stage";
         progress.stageId = st.id;
         progress.stageName = st.name;
         progress.phase = "solving";
-        progress.message = "running " + st.name;
+        progress.message = candPrefix + "running " + st.name;
         progress.stageIndex = static_cast<int>(nextStage) + 1;
         progress.stageCount = static_cast<int>(plan.stages.size());
         progress.nodes = totalNodes;
@@ -1304,9 +1572,13 @@ struct SolveSession::Impl {
         progress.bound = 0;
         emit();
 
+        auto stageFail = [&](const std::string& msg) -> SolveStatus {
+            return branchActive ? branchCandidateFailed(msg) : fail(msg);
+        };
         std::string preErr;
         if (!stagePrecondition(st, cur, preErr)) {
-            return fail("precondition failed for stage '" + st.id + "' (" + st.name + "): " + preErr);
+            return stageFail("precondition failed for stage '" + st.id + "' (" + st.name +
+                             "): " + preErr);
         }
 
         Timer stageTimer;
@@ -1315,7 +1587,8 @@ struct SolveSession::Impl {
 
         if (out.needsFallback) {
             if (st.fallback.empty()) {
-                return fail(out.error.empty() ? ("stage '" + st.id + "' case not available") : out.error);
+                return stageFail(out.error.empty() ? ("stage '" + st.id + "' case not available")
+                                                   : out.error);
             }
             // Record the missed main stage, then execute the fallback chain.
             StageOutcome missed;
@@ -1326,32 +1599,36 @@ struct SolveSession::Impl {
                 if (cancelled) return finishCancel();
                 std::string fbPreErr;
                 if (!stagePrecondition(fb, cur, fbPreErr))
-                    return fail("fallback precondition failed for '" + fb.id + "': " + fbPreErr);
+                    return stageFail("fallback precondition failed for '" + fb.id + "': " +
+                                     fbPreErr);
                 Timer fbTimer;
                 StageOutcome fo = executeStage(fb, cur, cfg);
                 double fbMs = fbTimer.ms();
                 if (!fo.ok) {
-                    return fail(fo.error.empty() ? ("fallback stage '" + fb.id + "' failed") : fo.error);
+                    return stageFail(fo.error.empty()
+                                         ? ("fallback stage '" + fb.id + "' failed")
+                                         : fo.error);
                 }
                 Cube after = applyMoves(cur, fo.moves);
                 if (!stageGoal(fb, after))
-                    return fail("verification failed for fallback stage '" + fb.id + "'");
+                    return stageFail("verification failed for fallback stage '" + fb.id + "'");
                 cur = after;
                 appendStageReport(fb, fo, fbMs, true);
             }
             if (!stageGoal(st, cur))
-                return fail("fallback did not reach goal of stage '" + st.id + "'");
+                return stageFail("fallback did not reach goal of stage '" + st.id + "'");
             if (out.hasBld && !hasBld) {
                 bld = out.bld;
                 hasBld = true;
             }
         } else {
             if (!out.ok) {
-                return fail(out.error.empty() ? ("stage '" + st.id + "' failed") : out.error);
+                return stageFail(out.error.empty() ? ("stage '" + st.id + "' failed") : out.error);
             }
             Cube after = applyMoves(cur, out.moves);
             if (!stageGoal(st, after))
-                return fail("verification failed for stage '" + st.id + "' (" + st.name + ")");
+                return stageFail("verification failed for stage '" + st.id + "' (" + st.name +
+                                 ")");
             cur = after;
             appendStageReport(st, out, stageMs, false);
             if (out.hasBld) {
@@ -1365,7 +1642,7 @@ struct SolveSession::Impl {
         progress.stageId = st.id;
         progress.stageName = st.name;
         progress.phase = "done";
-        progress.message = "completed " + st.name;
+        progress.message = candPrefix + "completed " + st.name;
         progress.stageIndex = static_cast<int>(nextStage);
         progress.stageCount = static_cast<int>(plan.stages.size());
         progress.nodes = totalNodes;
@@ -1377,7 +1654,8 @@ struct SolveSession::Impl {
         if (cfg.nodeLimit > 0 && totalNodes >= cfg.nodeLimit && nextStage < plan.stages.size())
             return fail("node limit exceeded");
 
-        if (nextStage >= plan.stages.size()) return finishSuccess();
+        if (nextStage >= plan.stages.size())
+            return branchActive ? evaluateBranchCandidate() : finishSuccess();
         return SolveStatus::Running;
     }
 
@@ -1477,50 +1755,78 @@ struct SolveSession::Impl {
         return fail(kociemba->error().empty() ? "optimal solver error" : kociemba->error());
     }
 
-    int chooseFrame(const Cube& state) {
-        if (plan.singleStage) return 0;
+    int baseFrame() const {
+        int frontKind = plan.stages.empty() ? 0 : plan.stages.front().kind;
+        if (frontKind == SK_Optimal || frontKind == SK_BLD) return 0;
         if (cfg.method == Method::Optimal || cfg.method == Method::BLD) return 0;
-        int base = 0;
-        if (cfg.method == Method::Roux && cfg.rouxRightBlock) base = rotationOrientationY2();
-        if (cfg.neutrality == Neutrality::Fixed) return base;
-        int fD = relabeledDFace(base);
-        int fOpp = OPPOSITE_FACE[fD];
+        // White-bottom bases: CFOP/ZZ/Petrus solve the physical white cross
+        // (engine D -> physical U) in the z2 frame; Roux solves white-left in
+        // the x2 frame or white-right in z2 when the right-block option is on.
+        int z2 = nextOrientation(0, makeToken(ROTATION_BASE + 2, 2));
+        if (cfg.method == Method::Roux)
+            return cfg.rouxRightBlock ? z2 : rotationOrientationX2();
+        return z2;
+    }
+
+    int heuristicDistance(const Cube& state, int o) const {
+        Cube c = (o == 0) ? state : relabelState(state, o);
+        int d = 0;
+        switch (cfg.method) {
+        case Method::CFOP: d = crossFrameDistance(c); break;
+        case Method::Roux: d = fbFrameDistance(c); break;
+        case Method::ZZ: d = eoLineFrameDistance(c); break;
+        case Method::Petrus: d = petrusFrameDistance(c); break;
+        default: d = 0; break;
+        }
+        return d < 0 ? 9999 : d;
+    }
+
+    int chooseFrame(const Cube& state) {
+        int base = baseFrame();
+        if (plan.stages.empty()) return base;
+        int frontKind = plan.stages.front().kind;
+        if (frontKind == SK_Optimal || frontKind == SK_BLD) return 0;
+
         std::vector<int> candidates;
         candidates.push_back(base);
-        for (int o = 0; o < numRotations(); ++o) {
-            if (o == base) continue;
-            int f = relabeledDFace(o);
-            bool same = (f == fD);
-            bool opp = (cfg.neutrality == Neutrality::Opposite) ? (f == fD || f == fOpp)
-                                                                 : true;
-            if (cfg.neutrality == Neutrality::Opposite) {
-                if (opp && o != base) candidates.push_back(o);
-            } else if (same || f == fOpp) {
-                candidates.push_back(o);
+        if (cfg.neutrality != Neutrality::Fixed) {
+            int fD = relabeledDFace(base);
+            int fOpp = OPPOSITE_FACE[fD];
+            for (int o = 0; o < numRotations(); ++o) {
+                if (o == base) continue;
+                if (cfg.neutrality == Neutrality::Opposite) {
+                    int f = relabeledDFace(o);
+                    if (f == fD || f == fOpp) candidates.push_back(o);
+                } else {
+                    candidates.push_back(o);
+                }
             }
         }
-        // For Full neutrality the loop above took only fD/fOpp; extend to all 24.
-        if (cfg.neutrality == Neutrality::Full) {
-            candidates.clear();
-            candidates.push_back(base);
-            for (int o = 0; o < numRotations(); ++o)
-                if (o != base) candidates.push_back(o);
-        }
-        auto distOf = [&](int o) {
-            Cube c = relabelState(state, o);
-            switch (cfg.method) {
-            case Method::CFOP: return crossFrameDistance(c);
-            case Method::Roux: return fbFrameDistance(c);
-            case Method::ZZ: return eoLineFrameDistance(c);
-            case Method::Petrus: return petrusFrameDistance(c);
-            default: return 0;
+
+        if (plan.singleStage) {
+            const PlanStage& st = plan.stages[0];
+            int best = base;
+            int bestD = 9999;
+            bool found = false;
+            for (int o : candidates) {
+                Cube c = (o == 0) ? state : relabelState(state, o);
+                std::string preErr;
+                if (!stagePrecondition(st, c, preErr)) continue;
+                int d = heuristicDistance(state, o);
+                if (!found || d < bestD) {
+                    found = true;
+                    best = o;
+                    bestD = d;
+                }
             }
-        };
+            return found ? best : base;
+        }
+
         int best = base;
-        int bestD = 9999;
-        for (int o : candidates) {
-            int d = distOf(o);
-            if (d < 0) d = 9999;
+        int bestD = heuristicDistance(state, base);
+        for (size_t i = 1; i < candidates.size(); ++i) {
+            int o = candidates[i];
+            int d = heuristicDistance(state, o);
             if (d < bestD) {
                 bestD = d;
                 best = o;
@@ -1555,6 +1861,7 @@ bool SolveSession::start(const Cube& state, const PlanConfig& config, std::strin
     I.plan = Plan{};
     I.startOriginal = Cube::solved();
     I.cur = Cube::solved();
+    I.canonicalStart = Cube::solved();
     I.frame = 0;
     I.nextStage = 0;
     I.reports.clear();
@@ -1572,6 +1879,21 @@ bool SolveSession::start(const Cube& state, const PlanConfig& config, std::strin
     I.finalStatus = SolveStatus::Running;
     I.error.clear();
     I.kociemba.reset();
+    I.branchInitialized = false;
+    I.branchActive = false;
+    I.branchCandidates.clear();
+    I.branchIndex = 0;
+    I.verifiedSolutions = 0;
+    I.haveBest = false;
+    I.bestReports.clear();
+    I.bestPhysicalMoves.clear();
+    I.bestBld = BldResult{};
+    I.bestHasBld = false;
+    I.bestHtm = 0;
+    I.bestQtm = 0;
+    I.bestMoves = 0;
+    I.bestNodes = 0;
+    I.lastBranchError.clear();
 
     auto failStart = [&](const std::string& msg) {
         I.error = msg;
@@ -1595,6 +1917,7 @@ bool SolveSession::start(const Cube& state, const PlanConfig& config, std::strin
 
     I.frame = I.chooseFrame(state);
     I.cur = (I.frame == 0) ? state : relabelState(state, I.frame);
+    I.canonicalStart = I.cur;
     I.startOriginal = state;
 
     if (I.plan.singleStage) {

@@ -155,12 +155,15 @@ export function renderResult(
     ),
   );
   top.appendChild(badge);
+  const usesNeutrality = ['cfop', 'roux', 'zz', 'petrus'].includes(result.method ?? '');
+  const neutralityText =
+    usesNeutrality && result.neutrality
+      ? ` · ${result.neutralityLabel ?? result.neutrality} frame`
+      : '';
+  const multiText =
+    (result.solutionsFound ?? 0) > 1 ? ` · best of ${result.solutionsFound} candidates` : '';
   top.appendChild(
-    el(
-      'span',
-      'section-sub',
-      `${cb.methodName(result.method)}${result.neutrality ? ` · ${result.neutrality} frame` : ''}`,
-    ),
+    el('span', 'section-sub', `${cb.methodName(result.method)}${neutralityText}${multiText}`),
   );
   summary.appendChild(top);
 
@@ -193,6 +196,9 @@ export function renderResult(
   stats.appendChild(resultChip('moves', String(result.moveCount ?? 0)));
   stats.appendChild(resultChip('elapsed', formatDuration(result.elapsedMs ?? 0)));
   stats.appendChild(resultChip('nodes', formatInt(result.nodes ?? 0)));
+  if ((result.solutionsFound ?? 0) > 1) {
+    stats.appendChild(resultChip('candidates', String(result.solutionsFound)));
+  }
   summary.appendChild(stats);
   content.appendChild(summary);
 

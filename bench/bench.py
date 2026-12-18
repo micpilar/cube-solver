@@ -294,6 +294,8 @@ def main() -> int:
     add(f"- Proven suite: {len(proven_scrambles)} random {PROVEN_LENGTH}-move scrambles "
         "(`bench/scrambles_short.txt`) for Optimal Proven HTM/QTM "
         "(short states keep proof search time bounded).")
+    add("- Multi-solution search: default Normal depth (up to 4 early-stage candidates) "
+        "for CFOP, Roux, ZZ and Petrus.")
     add("")
     add("Native runs in-process via `build/bench_native`; WASM runs in-module via "
         "`bench/wasm_bench.mjs` with the module loaded once. `first` is the first "

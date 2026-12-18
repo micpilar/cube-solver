@@ -54,6 +54,41 @@ test('loads the WASM engine, 3D cube and default CFOP plan', async ({ page }) =>
   await expect(page.locator('#resultMeta')).toHaveText('No solution yet');
 });
 
+test('white-bottom neutrality labels and multi-solution search depth', async ({ page }) => {
+  await openApp(page);
+  const neutrality = page.locator('#neutralitySelect');
+  await expect(neutrality).toHaveValue('fixed');
+  await expect(neutrality.locator('option')).toHaveText([
+    /White \(white-bottom only\)/,
+    /White-Yellow \(white or yellow bottom\)/,
+    /Full CN \(best of all 24 orientations\)/,
+  ]);
+  const depth = page.locator('#searchDepthSelect');
+  await expect(depth).toBeVisible();
+  await expect(depth).toHaveValue('normal');
+  await expect(depth.locator('option')).toHaveText([
+    /Off — single candidate/,
+    /Normal — several candidates/,
+    /Extended — many candidates/,
+  ]);
+
+  await applyScramble(page);
+  await depth.selectOption('off');
+  await solveAndWait(page);
+  await expect(page.locator('.result-summary')).toContainText('White frame');
+  const offText = await page.locator('#resultMeta').innerText();
+  const offHtm = Number(offText.match(/(\d+) HTM/)?.[1] ?? 'NaN');
+  expect(offHtm).toBeGreaterThan(0);
+
+  await depth.selectOption('extended');
+  await expect(page.locator('#resultContent')).toBeHidden();
+  await solveAndWait(page);
+  const extendedText = await page.locator('#resultMeta').innerText();
+  const extendedHtm = Number(extendedText.match(/(\d+) HTM/)?.[1] ?? 'NaN');
+  expect(extendedHtm).toBeLessThanOrEqual(offHtm);
+  await expect(page.locator('.result-summary')).toContainText(/best of \d+ candidates/);
+});
+
 test('solves a solved cube with zero moves and shows verified stages', async ({ page }) => {
   await openApp(page);
   await solveAndWait(page);
@@ -128,6 +163,7 @@ test('optimal fast, proven optimal and QTM with live progress', async ({ page })
   await expect(page.locator('#progressStatus')).toHaveText('Done');
   await expect(page.locator('.verified-badge')).toContainText('Verified solution');
   await expect(page.locator('.result-headline')).toHaveText('Full cube solved');
+  await expect(page.locator('.result-summary')).not.toContainText('frame');
   await expect(page.locator('#statNodes')).not.toHaveText('0');
   await expect(page.locator('#statTables')).toHaveText('100%');
   await expect(page.locator('.stage-card')).toHaveCount(1);

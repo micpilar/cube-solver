@@ -209,7 +209,13 @@ void printHumanResult(const Cube& input, const SolveSession& session, const Plan
     std::printf("Method: %s", methodName(cfg.method));
     if (!cfg.singleStage.empty()) std::printf(" | single stage: %s", cfg.singleStage.c_str());
     if (!cfg.stopAfter.empty()) std::printf(" | stop after: %s", cfg.stopAfter.c_str());
-    if (cfg.neutrality != Neutrality::Fixed) std::printf(" | neutrality: %s", neutralityName(cfg.neutrality));
+    const bool algorithmic = cfg.method == Method::CFOP || cfg.method == Method::Roux ||
+                             cfg.method == Method::ZZ || cfg.method == Method::Petrus;
+    if (algorithmic) {
+        std::printf(" | neutrality: %s", neutralityLabel(cfg.neutrality));
+        if (cfg.searchDepth != SearchDepth::Off)
+            std::printf(" | search: %s", searchDepthName(cfg.searchDepth));
+    }
     std::printf("\nPlan: ");
     for (size_t i = 0; i < plan.stages.size(); ++i) {
         if (i) std::printf(" -> ");
@@ -277,7 +283,8 @@ void printUsage() {
         "  -m, --method NAME          optimal | cfop | roux | zz | petrus | bld (default cfop)\n"
         "      --stop-after STAGE     stop after a plan stage (cross, f2l, oll, pll, cmll, lse, ...)\n"
         "      --single-stage STAGE   solve only one stage after validating its preconditions\n"
-        "      --neutrality MODE      fixed | opposite | full (colour neutrality)\n"
+        "      --neutrality MODE      fixed/white | opposite/white-yellow | full/CN\n"
+        "      --search-depth LEVEL   off | normal | extended multi-solution search (default normal)\n"
         "      --ll-plan NAME         oll_pll | coll_epll | ollcp_epll | zbll | zbls_zbll | wv | vhls | custom\n"
         "      --oll-looks N          1 (OLL) or 2 (EOLL -> OCLL) for oll_pll\n"
         "      --pll-looks N          1 (PLL) or 2 (CPLL -> EPLL) for oll_pll\n"
@@ -382,10 +389,19 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
     if (arg == "--neutrality" || arg == "--color-neutrality") {
         if (!nextValue(arg, val)) return false;
         if (!parseNeutralityName(val, a.cfg.neutrality)) {
-            err = "unknown neutrality mode '" + val + "' (use fixed, opposite or full)";
+            err = "unknown neutrality mode '" + val +
+                  "' (use fixed/white, opposite/white-yellow or full/CN)";
             return false;
         }
         a.haveNeutrality = true;
+        return true;
+    }
+    if (arg == "--search-depth" || arg == "--multi-solution" || arg == "--solutions") {
+        if (!nextValue(arg, val)) return false;
+        if (!parseSearchDepthName(val, a.cfg.searchDepth)) {
+            err = "unknown search depth '" + val + "' (use off, normal or extended)";
+            return false;
+        }
         return true;
     }
     if (arg == "--ll-plan" || arg == "--ll") {
@@ -800,12 +816,16 @@ int cmdMethods(const std::vector<std::string>& args) {
     std::printf("  coll_epll, ollcp_epll, zbll (ZBLS->ZBLL), zbls_zbll, wv (EOCross->F2L-1->WV->PLL),\n");
     std::printf("  vhls (F2L-1->VHLS->COLL->EPLL), custom (comma-separated: eoll,ocll,oll,cpll,epll,\n");
     std::printf("  pll,coll,ollcp,zbls,zbll,wv,vhls).\n");
-    std::printf("  Neutrality: fixed, opposite, full. NN options: --oll-looks, --pll-looks, --custom-chain,\n");
-    std::printf("  --neutrality, --stop-after.\n\n");
+    std::printf("  Neutrality: White/fixed, White-Yellow/opposite, Full CN/full.\n");
+    std::printf("  Search depth: off, normal (4 early-stage candidates), extended (8).\n");
+    std::printf("  CFOP options: --oll-looks, --pll-looks, --custom-chain, --neutrality,\n");
+    std::printf("  --search-depth, --stop-after.\n\n");
     std::printf("Roux:\n  fb -> sb -> cmll -> lse_eo -> lse_ulur -> lse_l4e (or --roux-eolr: eolr -> lse_l4e).\n");
-    std::printf("  Options: --neutrality, --roux-eolr, --roux-right-block, --stop-after (fb, sb, cmll, ...).\n\n");
+    std::printf("  Options: --neutrality, --search-depth, --roux-eolr, --roux-right-block, --stop-after (fb, sb, cmll, ...).\n\n");
     std::printf("ZZ:\n  eoline (or --zz-cross: eocross) -> f2l -> last layer (same LL plans as CFOP).\n");
-    std::printf("Petrus:\n  p222 -> p223 -> eo -> (cross_edge -> f2l3 for advanced LL) -> f2l -> last layer.\n\n");
+    std::printf("  Options: --neutrality, --search-depth, --zz-cross, --ll-plan, --stop-after.\n");
+    std::printf("Petrus:\n  p222 -> p223 -> eo -> (cross_edge -> f2l3 for advanced LL) -> f2l -> last layer.\n");
+    std::printf("  Options: --neutrality, --search-depth, --ll-plan, --stop-after.\n\n");
     std::printf("BLD:\n  Old Pochmann or M2 edges + Old Pochmann corners, Speffz memo, grouped execution.\n");
     std::printf("  Option: --bld-edges m2|op.\n\n");
     std::printf("Single stages (--single-stage ID):\n  cross, f2l, f2l3, f2l_last, f2l_last_eo, eoll, ocll, oll, cpll, epll, pll,\n");

@@ -81,6 +81,8 @@ std::string solutionToJson(const Cube& input, const SolveSession& session, const
     o << ",\"exitCode\":" << exitCode;
     o << ",\"method\":" << jsonString(methodName(cfg.method));
     o << ",\"neutrality\":" << jsonString(neutralityName(cfg.neutrality));
+    o << ",\"neutralityLabel\":" << jsonString(neutralityLabel(cfg.neutrality));
+    o << ",\"searchDepth\":" << jsonString(searchDepthName(cfg.searchDepth));
     o << ",\"singleStage\":" << jsonString(cfg.singleStage);
     o << ",\"stopAfter\":" << jsonString(cfg.stopAfter);
     o << ",\"inputFacelets\":" << jsonString(faceletsToString(toFacelets(input)));
@@ -94,6 +96,7 @@ std::string solutionToJson(const Cube& input, const SolveSession& session, const
         o << ",\"moveCount\":" << sol.moves.size();
         o << ",\"elapsedMs\":" << formatJsonDouble(sol.elapsedMs);
         o << ",\"nodes\":" << sol.nodes;
+        o << ",\"solutionsFound\":" << session.progress().solutions;
         o << ",\"nodesPerSec\":" << formatJsonDouble(sol.elapsedMs > 0 ? sol.nodes * 1000.0 / sol.elapsedMs : 0.0);
         o << ",\"solution\":" << jsonString(formatAlg(sol.moves));
         o << ",\"plan\":[";

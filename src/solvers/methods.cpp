@@ -1909,6 +1909,146 @@ MethodResult solvePetrusF2L(const Cube& start) {
 }
 
 // ---------------------------------------------------------------------------
+// Multi-solution candidate enumeration for early branching stages
+
+std::vector<MethodResult> enumerateStageCandidates(BranchStage stage, const Cube& start,
+                                                   int maxCandidates) {
+    if (maxCandidates < 1) maxCandidates = 1;
+    std::function<bool(const Cube&)> goal;
+    std::function<MethodResult(const Cube&)> solveOne;
+    std::vector<int> prefixes;
+    bool expensive = false;
+    switch (stage) {
+    case BranchStage::Cross:
+        goal = [](const Cube& c) { return centersSolved(c) && crossSolved(c); };
+        solveOne = [](const Cube& c) { return solveCrossStage(c); };
+        prefixes = tokensForBases({0, 1, 2, 3, 4, 5});
+        break;
+    case BranchStage::FB:
+        goal = [](const Cube& c) { return centersSolved(c) && fbSolved(c); };
+        solveOne = [](const Cube& c) { return solveFBStage(c); };
+        prefixes = {makeToken(1, 1), makeToken(1, 3), makeToken(2, 1), makeToken(2, 3),
+                    makeToken(3, 1), makeToken(3, 3), makeToken(4, 1), makeToken(4, 3),
+                    makeToken(5, 1), makeToken(5, 3), makeToken(0, 1), makeToken(1, 2),
+                    makeToken(2, 2), makeToken(4, 2)};
+        expensive = true;
+        break;
+    case BranchStage::EOLine:
+        goal = [](const Cube& c) { return centersSolved(c) && eoLineSolved(c); };
+        solveOne = [](const Cube& c) { return solveEOLineStage(c); };
+        prefixes = tokensForBases({0, 1, 2, 3, 4, 5});
+        break;
+    case BranchStage::EOCross:
+        goal = [](const Cube& c) { return centersSolved(c) && eoCrossSolved(c); };
+        solveOne = [](const Cube& c) { return solveEOCrossStage(c); };
+        prefixes = tokensForBases({0, 1, 2, 3, 4, 5});
+        break;
+    case BranchStage::Petrus222:
+        goal = [](const Cube& c) {
+            if (!centersSolved(c)) return false;
+            if (c.cp[7] != 7 || c.co[7] != 0) return false;
+            for (int i : {4, 7, 11})
+                if (c.ep[i] != i || c.eo[i] != 0) return false;
+            return true;
+        };
+        solveOne = [](const Cube& c) { return solvePetrusBlock222(c); };
+        prefixes = {makeToken(1, 1), makeToken(1, 3), makeToken(2, 1), makeToken(2, 3),
+                    makeToken(3, 1), makeToken(3, 3), makeToken(5, 1), makeToken(5, 3),
+                    makeToken(4, 1), makeToken(1, 2), makeToken(2, 2), makeToken(3, 2)};
+        expensive = true;
+        break;
+    }
+
+    std::vector<MethodResult> gathered;
+    std::vector<std::string> seen;
+    auto addCandidate = [&](const std::vector<int>& rawMoves, const std::string& note,
+                            uint64_t nodes) {
+        std::vector<int> moves = simplifyAlg(rawMoves);
+        for (int t : moves) {
+            if (t < 0 || t >= FACE_TOKENS) return; // physical face moves only
+        }
+        Cube after = applyMoves(start, moves);
+        if (!goal(after)) return;
+        std::string key = formatAlg(moves);
+        for (const std::string& k : seen)
+            if (k == key) return;
+        seen.push_back(key);
+        MethodResult c;
+        c.ok = true;
+        c.moves = std::move(moves);
+        c.note = note;
+        c.nodes = nodes;
+        gathered.push_back(std::move(c));
+    };
+
+    MethodResult primary = solveOne(start);
+    std::string primaryKey;
+    if (primary.ok) {
+        primary.moves = simplifyAlg(primary.moves);
+        Cube after = applyMoves(start, primary.moves);
+        if (goal(after)) {
+            primaryKey = formatAlg(primary.moves);
+            seen.push_back(primaryKey);
+            gathered.push_back(primary);
+        }
+    }
+
+    size_t attempts = prefixes.size();
+    if (expensive) attempts = std::min<size_t>(prefixes.size(), std::max(4, maxCandidates + 1));
+    for (size_t pi = 0; pi < attempts; ++pi) {
+        int tok = prefixes[pi];
+        std::vector<int> one{tok};
+        Cube altered = applyMoves(start, one);
+        MethodResult r = solveOne(altered);
+        if (!r.ok) continue;
+        std::vector<int> cand;
+        cand.reserve(1 + r.moves.size());
+        cand.push_back(tok);
+        cand.insert(cand.end(), r.moves.begin(), r.moves.end());
+        std::string note = "search alternative (intro " + formatAlg(one) + ")";
+        addCandidate(cand, note, r.nodes);
+    }
+
+    if (gathered.empty()) return {};
+    std::vector<MethodResult> selected;
+    selected.push_back(gathered.front());
+    if (maxCandidates <= 1) return selected;
+
+    std::vector<MethodResult> altOptimal, altLonger;
+    for (size_t i = 1; i < gathered.size(); ++i) {
+        if (gathered[i].moves.size() < gathered.front().moves.size() ||
+            gathered[i].moves.size() == gathered.front().moves.size())
+            altOptimal.push_back(gathered[i]);
+        else
+            altLonger.push_back(gathered[i]);
+    }
+    auto byLength = [](const MethodResult& a, const MethodResult& b) {
+        if (a.moves.size() != b.moves.size()) return a.moves.size() < b.moves.size();
+        return formatAlg(a.moves) < formatAlg(b.moves);
+    };
+    std::sort(altOptimal.begin(), altOptimal.end(), byLength);
+    std::sort(altLonger.begin(), altLonger.end(), byLength);
+
+    size_t slots = static_cast<size_t>(maxCandidates - 1);
+    size_t reserveLong = altLonger.empty() ? 0 : std::min<size_t>(
+        altLonger.size(), std::max<size_t>(1, static_cast<size_t>(maxCandidates) / 4));
+    if (reserveLong > slots) reserveLong = slots;
+    size_t takeOptimal = std::min(altOptimal.size(), slots - reserveLong);
+    for (size_t i = 0; i < takeOptimal; ++i) selected.push_back(std::move(altOptimal[i]));
+    for (size_t i = 0; i < reserveLong && selected.size() < static_cast<size_t>(maxCandidates); ++i)
+        selected.push_back(std::move(altLonger[i]));
+    for (size_t i = takeOptimal; i < altOptimal.size() &&
+                                    selected.size() < static_cast<size_t>(maxCandidates);
+         ++i)
+        selected.push_back(std::move(altOptimal[i]));
+    for (size_t i = reserveLong; i < altLonger.size() &&
+                                   selected.size() < static_cast<size_t>(maxCandidates);
+         ++i)
+        selected.push_back(std::move(altLonger[i]));
+    return selected;
+}
+
+// ---------------------------------------------------------------------------
 // Orientation helpers for frame selection
 
 int rotationOrientationX2() {

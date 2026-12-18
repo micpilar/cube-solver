@@ -59,6 +59,7 @@ export class Cube3D {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
+  private cubeRoot: THREE.Group;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private cubies: Cubie[] = [];
@@ -79,6 +80,11 @@ export class Cube3D {
     this.container = container;
     this.callbacks = callbacks;
     this.scene = new THREE.Scene();
+    // Display the cube with white (U) on the bottom by default. Rotating the
+    // whole cube root keeps animation groups and raycasting in cube space.
+    this.cubeRoot = new THREE.Group();
+    this.cubeRoot.rotation.z = Math.PI;
+    this.scene.add(this.cubeRoot);
 
     const w = Math.max(container.clientWidth, 300);
     const h = Math.max(container.clientHeight, 300);
@@ -150,7 +156,7 @@ export class Cube3D {
           const cubie: Cubie = { obj: group, home: [x, y, z] };
           this.cubies.push(cubie);
           this.cubieByPos.set(`${x},${y},${z}`, cubie);
-          this.scene.add(group);
+          this.cubeRoot.add(group);
         }
       }
     }
@@ -181,7 +187,6 @@ export class Cube3D {
       if (!mat) continue;
       const ci = faceletToColorIndex(facelets[i] ?? 'U');
       mat.color.set(FACE_COLORS[ci]);
-      mat.needsUpdate = true;
     }
   }
 
@@ -210,7 +215,7 @@ export class Cube3D {
     const parsed = parseMove(token);
     const layer = parsed.layer;
     const group = new THREE.Group();
-    this.scene.add(group);
+    this.cubeRoot.add(group);
     const affected: Cubie[] = [];
     for (const cubie of this.cubies) {
       if (layer.layers.includes(cubie.home[layer.axis])) {
@@ -236,12 +241,12 @@ export class Cube3D {
     const anim = this.activeAnimation;
     if (!anim) return;
     for (const cubie of anim.cubies) {
-      this.scene.add(cubie.obj);
+      this.cubeRoot.add(cubie.obj);
       cubie.obj.position.set(cubie.home[0], cubie.home[1], cubie.home[2]);
       cubie.obj.rotation.set(0, 0, 0);
       cubie.obj.scale.set(1, 1, 1);
     }
-    this.scene.remove(anim.group);
+    this.cubeRoot.remove(anim.group);
     this.activeAnimation = null;
     anim.resolve();
   }
@@ -323,10 +328,15 @@ export class Cube3D {
       const t = Math.min(1, (performance.now() - anim.start) / anim.duration);
       const eased = easeInOutCubic(t);
       this.setGroupAngle(anim.group, anim.axis, anim.angle * eased);
-      if (t >= 1) this.finishAnimation();
     }
     this.controls.update();
+    // Draw the final rotated frame before snapping cubies to their homes so
+    // the cube never flashes a misaligned state. The next frame renders after
+    // finishAnimation resolves and re-parents the layer.
     this.renderer.render(this.scene, this.camera);
+    if (anim && (performance.now() - anim.start) / anim.duration >= 1) {
+      this.finishAnimation();
+    }
   };
 
   dispose(): void {

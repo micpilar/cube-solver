@@ -127,6 +127,11 @@ bool parseConfig(const char* text, PlanConfig& cfg, std::string& err) {
                 err = "unknown neutrality mode '" + val + "'";
                 return false;
             }
+        } else if (key == "searchdepth") {
+            if (!parseSearchDepthName(val, cfg.searchDepth)) {
+                err = "unknown search depth '" + val + "'";
+                return false;
+            }
         } else if (key == "rouxrightblock") {
             if (!parseBool(val, cfg.rouxRightBlock)) { err = "invalid boolean for " + key; return false; }
         } else if (key == "metric") {

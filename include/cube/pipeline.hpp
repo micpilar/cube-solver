@@ -15,11 +15,13 @@ namespace cube {
 
 enum class Method { Optimal, CFOP, Roux, ZZ, Petrus, BLD };
 enum class Neutrality { Fixed, Opposite, Full };
+enum class SearchDepth { Off = 0, Normal = 1, Extended = 2 };
 
 struct PlanConfig {
     Method method = Method::CFOP;
     Neutrality neutrality = Neutrality::Fixed;
     bool rouxRightBlock = false; // Roux: use the right-hand 1x2x3 block frame
+    SearchDepth searchDepth = SearchDepth::Normal; // multi-solution search depth
 
     // Optimal
     Metric metric = Metric::HTM;
@@ -107,5 +109,8 @@ const char* methodName(Method method);
 bool parseMethodName(const std::string& s, Method& out);
 const char* neutralityName(Neutrality n);
 bool parseNeutralityName(const std::string& s, Neutrality& out);
+const char* neutralityLabel(Neutrality n);
+const char* searchDepthName(SearchDepth d);
+bool parseSearchDepthName(const std::string& s, SearchDepth& out);
 
 } // namespace cube

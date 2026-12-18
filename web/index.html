@@ -177,9 +177,19 @@
               <div class="option-field" id="optNeutrality" data-method="cfop roux zz petrus">
                 <label class="option-label" for="neutralitySelect">Colour neutrality</label>
                 <select id="neutralitySelect">
-                  <option value="fixed">Fixed (standard U/D frame)</option>
-                  <option value="opposite">Opposite (also try swapped colours)</option>
-                  <option value="full">Full (best of 24 orientations)</option>
+                  <option value="fixed">White (white-bottom only)</option>
+                  <option value="opposite">White-Yellow (white or yellow bottom)</option>
+                  <option value="full">Full CN (best of all 24 orientations)</option>
+                </select>
+              </div>
+
+              <!-- Multi-solution search -->
+              <div class="option-field" id="optSearchDepth" data-method="cfop roux zz petrus">
+                <label class="option-label" for="searchDepthSelect">Multi-solution search</label>
+                <select id="searchDepthSelect">
+                  <option value="off">Off — single candidate</option>
+                  <option value="normal" selected>Normal — several candidates</option>
+                  <option value="extended">Extended — many candidates</option>
                 </select>
               </div>
 

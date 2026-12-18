@@ -59,6 +59,7 @@ function configToText(c: Partial<SolveConfig>): string {
   const entries: [string, string][] = [
     ['method', c.method ?? 'cfop'],
     ['neutrality', c.neutrality ?? 'fixed'],
+    ['searchDepth', c.searchDepth ?? 'normal'],
     ['rouxRightBlock', c.rouxRightBlock ? '1' : '0'],
     ['metric', (c.metric ?? 'HTM').toLowerCase()],
     ['optimalMode', c.optimalMode ?? 'fast'],

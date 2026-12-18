@@ -98,6 +98,10 @@ check('version and method registry', () => {
   assert.ok(reg.singleStages.some((s) => s.id === 'optimal'));
   assert.ok(reg.singleStages.some((s) => s.id === 'cmll'));
   assert.ok(reg.llPlans.includes('zbll'));
+  assert.equal(reg.neutralityLabels?.fixed, 'White');
+  assert.equal(reg.neutralityLabels?.opposite, 'White-Yellow');
+  assert.equal(reg.neutralityLabels?.full, 'Full CN');
+  assert.deepEqual(reg.searchDepths, ['off', 'normal', 'extended']);
 });
 
 check('parse scramble and facelets', () => {
@@ -233,6 +237,47 @@ check('plan previews and stop choices', () => {
   assert.ok(invalid.error.length > 0);
   const conflict = plan('method=cfop&singleStage=cross&stopAfter=f2l');
   assert.equal(conflict.ok, false);
+});
+
+check('neutrality aliases, white-bottom frame and search depth', () => {
+  const off = solve(facelets, 'method=cfop&searchDepth=off').result;
+  const normal = solve(facelets, 'method=cfop&searchDepth=normal').result;
+  const extended = solve(facelets, 'method=cfop&searchDepth=extended').result;
+  for (const r of [off, normal, extended]) {
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.verified, true);
+  }
+  assert.equal(off.searchDepth, 'off');
+  assert.equal(off.solutionsFound, 1);
+  assert.ok(normal.solutionsFound >= 2 && normal.solutionsFound <= 4);
+  assert.ok(extended.solutionsFound >= 2 && extended.solutionsFound <= 8);
+  assert.ok(extended.solutionsFound >= normal.solutionsFound);
+  assert.ok(normal.htm <= off.htm, 'normal search should keep or improve the primary solve');
+  assert.ok(extended.htm <= normal.htm, 'extended search should keep or improve normal');
+  const alias = solve(facelets, 'method=cfop&neutrality=white-yellow&searchDepth=off').result;
+  assert.equal(alias.ok, true, alias.error);
+  assert.equal(alias.neutrality, 'opposite');
+  assert.equal(alias.neutralityLabel, 'White-Yellow');
+  const white = solve(facelets, 'method=cfop&neutrality=white&searchDepth=off').result;
+  assert.equal(white.neutrality, 'fixed');
+  assert.equal(white.neutralityLabel, 'White');
+
+  // U leaves the physical yellow (D) cross solved but scrambles white (U).
+  // Fixed White neutrality must work in the white-bottom frame, so the cross
+  // solution is non-empty; White-Yellow can choose the solved yellow cross.
+  const uFacelets = parseScramble('U').value;
+  const whiteCross = solve(
+    uFacelets,
+    'method=cfop&stopAfter=cross&searchDepth=off',
+  ).result;
+  assert.equal(whiteCross.ok, true, whiteCross.error);
+  assert.ok(whiteCross.moveCount > 0, 'White neutrality solves the white cross');
+  const wyCross = solve(
+    uFacelets,
+    'method=cfop&stopAfter=cross&neutrality=white-yellow&searchDepth=off',
+  ).result;
+  assert.equal(wyCross.ok, true, wyCross.error);
+  assert.equal(wyCross.moveCount, 0, 'White-Yellow can use the solved yellow cross');
 });
 
 check('BLD memo and execution groups', () => {
