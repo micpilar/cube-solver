@@ -227,14 +227,14 @@ only checked off after its tests pass.
 - [x] `.github/workflows/ci.yml`: C++ build/tests + soak, WASM build, web build,
       WASM smoke, Playwright E2E.
 - [x] `.github/workflows/pages.yml`: build WASM + web, upload Pages artifact, deploy.
-- [ ] Create public repo `micpilar/cube-solver`, commit, push, enable Pages via Actions,
+- [x] Create public repo `micpilar/cube-solver`, commit, push, enable Pages via Actions,
       verify https://micpilar.github.io/cube-solver/ loads and solves.
 
 ## Definition of done
 
 - [x] CLI binary built; every listed method and stop point works; verified randomized
       and exhaustive tests pass.
-- [ ] Web app live on GitHub Pages; 3D cube input, method/subset customisation,
+- [x] Web app live on GitHub Pages; 3D cube input, method/subset customisation,
       live progress, cancel, stage breakdown, playback all work.
 - [x] Performance targets: typical CFOP/ZZ/BLD solve in the low milliseconds or less
       native and comfortably interactive in WASM; Roux/Petrus tens of ms; fast optimal
