@@ -1,0 +1,1020 @@
+#include "cube/pipeline.hpp"
+#include "cube/report.hpp"
+#include "cube/algs.hpp"
+#include "cube/kociemba.hpp"
+#include "cube/methods.hpp"
+
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#include <io.h>
+#define CUBE_ISATTY(fd) _isatty(fd)
+#else
+#include <unistd.h>
+#define CUBE_ISATTY(fd) isatty(fd)
+#endif
+
+using namespace cube;
+
+namespace {
+
+volatile std::sig_atomic_t gInterrupted = 0;
+void onSigInt(int) { gInterrupted = 1; }
+
+constexpr const char* CLI_VERSION = "0.1.0";
+
+std::string trim(const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string formatInt(uint64_t v) {
+    std::string s = std::to_string(v);
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (i && (s.size() - i) % 3 == 0) out.push_back(',');
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+std::string formatSeconds(double ms) {
+    char buf[64];
+    if (ms < 1000.0) std::snprintf(buf, sizeof(buf), "%.1f ms", ms);
+    else std::snprintf(buf, sizeof(buf), "%.3f s", ms / 1000.0);
+    return buf;
+}
+
+
+std::string formatProgressLine(const Progress& p) {
+    std::ostringstream o;
+    if (p.kind == "table") {
+        double pct = p.tableTotal ? 100.0 * static_cast<double>(p.tableDone) / p.tableTotal : 0.0;
+        o << "Optimal tables: " << formatInt(p.tableDone) << "/" << formatInt(p.tableTotal) << " ("
+          << static_cast<int>(pct) << "%) | " << formatJsonDouble(p.elapsedMs) << " ms";
+        return o.str();
+    }
+    if (p.kind == "error") {
+        o << "ERROR";
+        if (!p.message.empty()) o << ": " << p.message;
+        return o.str();
+    }
+    if (p.stageIndex > 0 && p.stageCount > 0)
+        o << "[" << p.stageIndex << "/" << p.stageCount << "] ";
+    if (!p.stageName.empty()) o << p.stageName;
+    if (!p.phase.empty()) o << " | " << p.phase;
+    if (p.kind == "search") {
+        o << " | depth " << p.depth << " bound " << p.bound;
+    }
+    o << " | nodes " << formatInt(p.nodes);
+    if (p.nodesPerSec > 0) o << " (" << formatJsonDouble(p.nodesPerSec / 1e6) << " M/s)";
+    o << " | " << formatSeconds(p.elapsedMs);
+    if (p.tableTotal > 0 && p.kind != "table") {
+        double pct = 100.0 * static_cast<double>(p.tableDone) / p.tableTotal;
+        o << " | tables " << static_cast<int>(pct) << "%";
+    }
+    if (p.solutions > 0) o << " | solutions " << p.solutions;
+    if (p.kind == "done") o << " | verified";
+    if (!p.message.empty() && p.message != "ready" && p.message != "verified") o << " | " << p.message;
+    return o.str();
+}
+
+// ---------------------------------------------------------------------------
+// Input handling
+
+bool readAllStdin(std::string& out) {
+    std::ostringstream ss;
+    ss << std::cin.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+// Parses either a scramble algorithm or a 54-character facelet string.
+bool parseCubeText(const std::string& raw, Cube& out, std::string& err, bool allowEmptyScramble) {
+    std::string text = trim(raw);
+    if (text.empty()) {
+        if (allowEmptyScramble) {
+            out = Cube::solved();
+            return true;
+        }
+        err = "empty input: expected a scramble or a 54-character facelet string";
+        return false;
+    }
+    std::string compact;
+    for (char c : text)
+        if (!std::isspace(static_cast<unsigned char>(c))) compact.push_back(c);
+    // A facelet string is exactly 54 facelet letters.  Scrambles cannot be
+    // mistaken for it because they contain move counts/prime marks.
+    bool looksFacelets = compact.size() == 54;
+    if (looksFacelets) {
+        for (char c : compact) {
+            if (!(c == 'U' || c == 'R' || c == 'F' || c == 'D' || c == 'L' || c == 'B' ||
+                  c == 'u' || c == 'r' || c == 'f' || c == 'd' || c == 'l' || c == 'b' ||
+                  c == 'W' || c == 'w' || c == 'Y' || c == 'y' || c == 'G' || c == 'g' ||
+                  c == 'O' || c == 'o')) {
+                looksFacelets = false;
+                break;
+            }
+        }
+    }
+    if (looksFacelets) {
+        Facelets f;
+        std::string ferr;
+        if (!faceletsFromString(compact, f, &ferr)) {
+            err = "invalid facelet string: " + ferr;
+            return false;
+        }
+        if (!fromFacelets(f, out, &err)) {
+            err = "invalid cube state: " + err;
+            return false;
+        }
+        return true;
+    }
+    std::vector<int> moves;
+    std::string perr;
+    if (!parseAlg(text, moves, &perr)) {
+        err = "could not parse input as a scramble or 54-character facelets: " + perr;
+        return false;
+    }
+    // Normalise rotations into physical moves so applying a scramble containing
+    // x/y/z produces the standard fixed-frame state.
+    std::vector<int> norm;
+    if (!normalizeAlg(text, norm, &perr)) {
+        err = "could not normalise scramble: " + perr;
+        return false;
+    }
+    out = applyMoves(Cube::solved(), norm);
+    std::string verr;
+    if (!isValidState(out, &verr)) {
+        err = "scramble produced an invalid state: " + verr;
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Cache directory
+
+std::string homeDir() {
+    const char* h = std::getenv("HOME");
+    if (h && *h) return h;
+    return ".";
+}
+
+std::string defaultCacheDir() {
+    const char* c = std::getenv("CUBE_SOLVER_CACHE_DIR");
+    if (c && *c) return c;
+    const char* x = std::getenv("XDG_CACHE_HOME");
+    if (x && *x) return std::string(x) + "/cube-solver";
+    return homeDir() + "/.cache/cube-solver";
+}
+
+std::string kociembaCachePath(const std::string& dir) {
+    return (std::filesystem::path(dir) / "kociemba_dist_v1.bin").string();
+}
+
+void ensureDir(const std::string& dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+}
+
+// ---------------------------------------------------------------------------
+// Human output
+
+struct HumanOptions {
+    bool showProgressText = false;
+};
+
+void printHumanResult(const Cube& input, const SolveSession& session, const PlanConfig& cfg,
+                      const std::string& cacheStatus) {
+    const Solution& sol = session.solution();
+    const Plan& plan = session.plan();
+    std::printf("Method: %s", methodName(cfg.method));
+    if (!cfg.singleStage.empty()) std::printf(" | single stage: %s", cfg.singleStage.c_str());
+    if (!cfg.stopAfter.empty()) std::printf(" | stop after: %s", cfg.stopAfter.c_str());
+    if (cfg.neutrality != Neutrality::Fixed) std::printf(" | neutrality: %s", neutralityName(cfg.neutrality));
+    std::printf("\nPlan: ");
+    for (size_t i = 0; i < plan.stages.size(); ++i) {
+        if (i) std::printf(" -> ");
+        std::printf("%s", plan.stages[i].id.c_str());
+    }
+    std::printf("\n");
+    if (!cacheStatus.empty()) std::printf("Tables: %s\n", cacheStatus.c_str());
+    if (!sol.ok || !sol.verified) {
+        std::printf("Status: FAILED: %s\n", session.error().c_str());
+        return;
+    }
+    bool complete = applyMoves(input, sol.moves).isSolved();
+    std::printf("Status: VERIFIED%s ", complete ? "" : " (stage goal reached; cube not fully solved)");
+    if (!plan.truncated && !plan.singleStage) std::printf("(full cube solved)");
+    else if (plan.singleStage) std::printf("(single stage)");
+    else std::printf("(stopped after '%s')", plan.requestedStop.c_str());
+    std::printf("\n");
+    double nps = sol.elapsedMs > 0 ? sol.nodes * 1000.0 / sol.elapsedMs : 0.0;
+    std::printf("Totals: %d HTM, %d QTM, %zu moves, %s, %s nodes", sol.htm, sol.qtm,
+                sol.moves.size(), formatSeconds(sol.elapsedMs).c_str(), formatInt(sol.nodes).c_str());
+    if (sol.nodes > 0) std::printf(" (%.2f M nodes/s)", nps / 1e6);
+    std::printf("\n");
+    std::string solution = formatAlg(sol.moves);
+    if (solution.empty()) solution = "(no moves - already at goal)";
+    std::printf("Solution: %s\n", solution.c_str());
+    std::printf("Stages (%zu):\n", sol.stages.size());
+    for (size_t i = 0; i < sol.stages.size(); ++i) {
+        const StageReport& r = sol.stages[i];
+        std::string alg = r.alg.empty() ? "(skip)" : r.alg;
+        std::printf("  %2zu. %-30s %s\n", i + 1, r.name.c_str(), alg.c_str());
+        std::printf("      %d HTM / %d QTM / %zu moves / %s / %s nodes", r.htm, r.qtm, r.moves.size(),
+                    formatSeconds(r.elapsedMs).c_str(), formatInt(r.nodes).c_str());
+        if (r.fallback) std::printf(" [FALLBACK]");
+        if (!r.caseName.empty()) std::printf(" | case: %s", r.caseName.c_str());
+        std::printf("\n");
+        if (!r.note.empty()) std::printf("      note: %s\n", r.note.c_str());
+    }
+    if (const BldResult* b = session.bldResult()) {
+        std::printf("Blindfolded (%s):\n", b->method.c_str());
+        std::printf("  Edge memo (%d): %s\n", b->edgeLetters, b->edgeMemo.c_str());
+        std::printf("  Corner memo (%d): %s\n", b->cornerLetters, b->cornerMemo.c_str());
+        std::printf("  Parity: %s\n", b->parity ? "yes (edge parity alg inserted before corners)" : "no");
+        if (!b->memo.empty()) std::printf("  Full memo: %s\n", b->memo.c_str());
+        for (size_t i = 0; i < b->groups.size(); ++i)
+            std::printf("  Group %zu: %s\n", i + 1, b->groups[i].c_str());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Commands
+
+void printUsage() {
+    std::printf(
+        "cube-solver %s - fast 3x3x3 cube solver (Optimal, CFOP, Roux, ZZ, Petrus, BLD)\n"
+        "\n"
+        "Usage:\n"
+        "  cube-solver solve [SCRAMBLE | --scramble ALG | --facelets 54-CHARS | -] [options]\n"
+        "  cube-solver methods [--json]\n"
+        "  cube-solver validate [SCRAMBLE | --facelets 54-CHARS | -] [--json]\n"
+        "  cube-solver tables [status|build|clear] [--cache-dir DIR] [--json]\n"
+        "  cube-solver version\n"
+        "  cube-solver help\n"
+        "\n"
+        "Method options (solve):\n"
+        "  -m, --method NAME          optimal | cfop | roux | zz | petrus | bld (default cfop)\n"
+        "      --stop-after STAGE     stop after a plan stage (cross, f2l, oll, pll, cmll, lse, ...)\n"
+        "      --single-stage STAGE   solve only one stage after validating its preconditions\n"
+        "      --neutrality MODE      fixed | opposite | full (colour neutrality)\n"
+        "      --ll-plan NAME         oll_pll | coll_epll | ollcp_epll | zbll | zbls_zbll | wv | vhls | custom\n"
+        "      --oll-looks N          1 (OLL) or 2 (EOLL -> OCLL) for oll_pll\n"
+        "      --pll-looks N          1 (PLL) or 2 (CPLL -> EPLL) for oll_pll\n"
+        "      --custom-chain LIST    comma-separated stages for --ll-plan custom\n"
+        "      --zz-cross             ZZ: build EOCross instead of EOLine\n"
+        "      --roux-eolr            Roux: combined 4b EOLR stage instead of split 4a/4b\n"
+        "      --roux-right-block     Roux: use right-hand block frame\n"
+        "      --metric METRIC        htm | qtm (optimal; default htm)\n"
+        "      --optimal-mode MODE    fast | optimal (proven optimal; default fast)\n"
+        "      --mode MODE            alias for --optimal-mode\n"
+        "      --bld-edges EDGES      m2 | op (default m2; corners always Old Pochmann)\n"
+        "      --time-limit-ms N      abort after N ms (0 = unlimited)\n"
+        "      --node-limit N         abort after N search nodes (0 = unlimited)\n"
+        "      --threads N            accepted for compatibility (current build is single-threaded)\n"
+        "\n"
+        "Input/output options:\n"
+        "      --scramble ALG         scramble in WCA notation (or pass it positionally)\n"
+        "      --facelets STR         54 facelets in URFDLB order (also accepts W/Y/G/O colour letters)\n"
+        "      --json                 print one JSON result object on stdout\n"
+        "      --jsonl                stream JSON progress events on stderr and JSON result on stdout\n"
+        "      --progress MODE        auto | tty | jsonl | none (default auto)\n"
+        "      --cache-dir DIR        table cache directory (default ~/.cache/cube-solver)\n"
+        "      --no-cache             do not read or write the table cache\n"
+        "      --no-progress          disable live progress output\n"
+        "\n"
+        "Exit codes: 0 success, 2 usage error, 3 invalid input/cube, 4 solve failure/cancel/limit.\n",
+        CLI_VERSION);
+}
+
+struct SolveArgs {
+    PlanConfig cfg;
+    bool haveMethod = false;
+    bool haveNeutrality = false;
+    bool haveMetric = false;
+    bool haveOptimalMode = false;
+    bool haveBldEdges = false;
+    std::string scramble;
+    bool haveScramble = false;
+    std::string facelets;
+    bool haveFacelets = false;
+    bool json = false;
+    bool jsonl = false;
+    bool noProgress = false;
+    bool noCache = false;
+    std::string progressMode = "auto";
+    std::string cacheDir = defaultCacheDir();
+    std::string positional;
+    bool havePositional = false;
+    int threads = 1;
+};
+
+bool parsePositiveU64(const std::string& s, uint64_t& out) {
+    if (s.empty()) return false;
+    uint64_t v = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9') return false;
+        uint64_t nv = v * 10 + static_cast<uint64_t>(c - '0');
+        if (nv < v) return false;
+        v = nv;
+    }
+    out = v;
+    return true;
+}
+
+bool parseUInt(const std::string& s, int& out) {
+    uint64_t v = 0;
+    if (!parsePositiveU64(s, v) || v > 1000000000ull) return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs& a, std::string& err) {
+    const std::string& arg = args[i];
+    auto nextValue = [&](const std::string& name, std::string& out) -> bool {
+        if (i + 1 >= args.size()) {
+            err = "missing value for " + name;
+            return false;
+        }
+        out = args[++i];
+        return true;
+    };
+    std::string val;
+    if (arg == "-m" || arg == "--method") {
+        if (!nextValue(arg, val)) return false;
+        if (!parseMethodName(val, a.cfg.method)) {
+            err = "unknown method '" + val + "'";
+            return false;
+        }
+        a.haveMethod = true;
+        return true;
+    }
+    if (arg == "--stop-after") {
+        if (!nextValue(arg, val)) return false;
+        a.cfg.stopAfter = val;
+        return true;
+    }
+    if (arg == "--single-stage") {
+        if (!nextValue(arg, val)) return false;
+        a.cfg.singleStage = val;
+        return true;
+    }
+    if (arg == "--neutrality" || arg == "--color-neutrality") {
+        if (!nextValue(arg, val)) return false;
+        if (!parseNeutralityName(val, a.cfg.neutrality)) {
+            err = "unknown neutrality mode '" + val + "' (use fixed, opposite or full)";
+            return false;
+        }
+        a.haveNeutrality = true;
+        return true;
+    }
+    if (arg == "--ll-plan" || arg == "--ll") {
+        if (!nextValue(arg, val)) return false;
+        a.cfg.llPlan = val;
+        return true;
+    }
+    if (arg == "--oll-looks") {
+        if (!nextValue(arg, val)) return false;
+        int n = 0;
+        if (!parseUInt(val, n) || (n != 1 && n != 2)) {
+            err = "--oll-looks must be 1 or 2";
+            return false;
+        }
+        a.cfg.ollLooks = n;
+        return true;
+    }
+    if (arg == "--pll-looks") {
+        if (!nextValue(arg, val)) return false;
+        int n = 0;
+        if (!parseUInt(val, n) || (n != 1 && n != 2)) {
+            err = "--pll-looks must be 1 or 2";
+            return false;
+        }
+        a.cfg.pllLooks = n;
+        return true;
+    }
+    if (arg == "--custom-chain") {
+        if (!nextValue(arg, val)) return false;
+        a.cfg.customChain = val;
+        return true;
+    }
+    if (arg == "--zz-cross") {
+        a.cfg.zzCross = true;
+        return true;
+    }
+    if (arg == "--roux-eolr") {
+        a.cfg.rouxEolr = true;
+        return true;
+    }
+    if (arg == "--roux-right-block") {
+        a.cfg.rouxRightBlock = true;
+        return true;
+    }
+    if (arg == "--metric") {
+        if (!nextValue(arg, val)) return false;
+        std::string l = lower(val);
+        if (l == "htm" || l == "stm" || l == "ftm") a.cfg.metric = Metric::HTM;
+        else if (l == "qtm") a.cfg.metric = Metric::QTM;
+        else {
+            err = "unknown metric '" + val + "' (use htm or qtm)";
+            return false;
+        }
+        a.haveMetric = true;
+        return true;
+    }
+    if (arg == "--optimal-mode" || arg == "--mode") {
+        if (!nextValue(arg, val)) return false;
+        std::string l = lower(val);
+        if (l == "fast" || l == "first") a.cfg.optimalMode = OptimalMode::Fast;
+        else if (l == "optimal" || l == "proven" || l == "proven-optimal" || l == "proof")
+            a.cfg.optimalMode = OptimalMode::ProvenOptimal;
+        else {
+            err = "unknown optimal mode '" + val + "' (use fast or optimal)";
+            return false;
+        }
+        a.haveOptimalMode = true;
+        return true;
+    }
+    if (arg == "--bld-edges" || arg == "--bld") {
+        if (!nextValue(arg, val)) return false;
+        std::string l = lower(val);
+        if (l == "m2" || l == "m2/op" || l == "m2op") a.cfg.bldM2Edges = true;
+        else if (l == "op" || l == "old-pochmann" || l == "pochmann") a.cfg.bldM2Edges = false;
+        else {
+            err = "unknown BLD edge method '" + val + "' (use m2 or op)";
+            return false;
+        }
+        a.haveBldEdges = true;
+        return true;
+    }
+    if (arg == "--time-limit-ms") {
+        if (!nextValue(arg, val)) return false;
+        if (!parsePositiveU64(val, a.cfg.timeLimitMs)) {
+            err = "invalid --time-limit-ms value '" + val + "'";
+            return false;
+        }
+        return true;
+    }
+    if (arg == "--node-limit") {
+        if (!nextValue(arg, val)) return false;
+        if (!parsePositiveU64(val, a.cfg.nodeLimit)) {
+            err = "invalid --node-limit value '" + val + "'";
+            return false;
+        }
+        return true;
+    }
+    if (arg == "--threads") {
+        if (!nextValue(arg, val)) return false;
+        int n = 0;
+        if (!parseUInt(val, n) || n < 1) {
+            err = "--threads must be a positive integer";
+            return false;
+        }
+        a.threads = n;
+        return true;
+    }
+    if (arg == "--scramble") {
+        if (!nextValue(arg, val)) return false;
+        if (a.haveScramble) a.scramble += " " + val;
+        else a.scramble = val;
+        a.haveScramble = true;
+        return true;
+    }
+    if (arg == "--facelets") {
+        if (!nextValue(arg, val)) return false;
+        a.facelets = val;
+        a.haveFacelets = true;
+        return true;
+    }
+    if (arg == "--json") {
+        a.json = true;
+        return true;
+    }
+    if (arg == "--jsonl") {
+        a.json = true;
+        a.jsonl = true;
+        a.progressMode = "jsonl";
+        return true;
+    }
+    if (arg == "--progress") {
+        if (!nextValue(arg, val)) return false;
+        a.progressMode = lower(val);
+        if (a.progressMode == "jsonl") a.json = true;
+        return true;
+    }
+    if (arg == "--no-progress" || arg == "--quiet") {
+        a.noProgress = true;
+        return true;
+    }
+    if (arg == "--cache-dir") {
+        if (!nextValue(arg, val)) return false;
+        a.cacheDir = val;
+        return true;
+    }
+    if (arg == "--no-cache") {
+        a.noCache = true;
+        return true;
+    }
+    return false;
+}
+
+bool resolveCubeFromArgs(const SolveArgs& a, const std::string& command, Cube& cube, std::string& err,
+                         bool* usageError = nullptr) {
+    if (usageError) *usageError = false;
+    if (a.havePositional && (a.haveScramble || a.haveFacelets)) {
+        err = "cannot combine a positional input with --scramble or --facelets";
+        if (usageError) *usageError = true;
+        return false;
+    }
+    std::string text;
+    bool allowEmptyScramble = false;
+    if (a.havePositional) {
+        if (a.positional == "-") {
+            readAllStdin(text);
+        } else {
+            text = a.positional;
+            allowEmptyScramble = false;
+        }
+    } else if (a.haveScramble) {
+        text = a.scramble;
+        allowEmptyScramble = true;
+    } else if (a.haveFacelets) {
+        text = a.facelets;
+    } else {
+        if (CUBE_ISATTY(fileno(stdin))) {
+            err = "no input: pass a scramble, --facelets STR, or '-' to read stdin";
+            if (usageError) *usageError = true;
+            return false;
+        }
+        readAllStdin(text);
+    }
+    std::string raw = trim(text);
+    if (raw.empty() && a.haveFacelets) {
+        err = "empty --facelets value";
+        if (usageError) *usageError = true;
+        return false;
+    }
+    // For stdin with an empty line, treat as usage error unless it's an explicit
+    // empty --scramble.
+    if (raw.empty() && !allowEmptyScramble) {
+        err = "empty input: expected a scramble or a 54-character facelet string";
+        if (usageError) *usageError = true;
+        return false;
+    }
+    if (a.haveFacelets) {
+        std::string compact;
+        for (char c : raw)
+            if (!std::isspace(static_cast<unsigned char>(c))) compact.push_back(c);
+        Facelets f;
+        std::string ferr;
+        if (!faceletsFromString(compact, f, &ferr)) {
+            err = "invalid facelet string: " + ferr;
+            return false;
+        }
+        if (!fromFacelets(f, cube, &err)) {
+            err = "invalid cube state: " + err;
+            return false;
+        }
+        return true;
+    }
+    (void)command;
+    return parseCubeText(text, cube, err, allowEmptyScramble);
+}
+
+int cmdSolve(const std::vector<std::string>& args) {
+    SolveArgs a;
+    std::string err;
+    std::vector<std::string> positional;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg == "--") {
+            for (size_t j = i + 1; j < args.size(); ++j) positional.push_back(args[j]);
+            break;
+        }
+        if (arg == "-" || arg.empty() || arg[0] != '-') {
+            positional.push_back(arg);
+            continue;
+        }
+        if (arg == "-h" || arg == "--help") {
+            printUsage();
+            return 0;
+        }
+        if (!applySolveOption(args, i, a, err)) {
+            if (err.empty()) err = "unknown option '" + arg + "'";
+            std::fprintf(stderr, "error: %s\n", err.c_str());
+            return 2;
+        }
+    }
+    if (positional.size() > 1) {
+        // Join multiple positional tokens as one scramble, e.g. R U R' U'.
+        bool allMoves = true;
+        for (const auto& p : positional)
+            if (p == "-") allMoves = false;
+        if (allMoves) {
+            std::string joined;
+            for (size_t i = 0; i < positional.size(); ++i) {
+                if (i) joined += " ";
+                joined += positional[i];
+            }
+            a.positional = joined;
+            a.havePositional = true;
+        } else {
+            std::fprintf(stderr, "error: too many positional arguments (use quotes around a scramble)\n");
+            return 2;
+        }
+    } else if (positional.size() == 1) {
+        a.positional = positional[0];
+        a.havePositional = true;
+    }
+
+    Cube cube;
+    bool usageError = false;
+    if (!resolveCubeFromArgs(a, "solve", cube, err, &usageError)) {
+        const int code = usageError ? 2 : 3;
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        if (a.json) {
+            std::printf("{\"ok\":false,\"error\":%s,\"exitCode\":%d}\n", jsonString(err).c_str(), code);
+        }
+        return code;
+    }
+
+    // Validate the requested plan before starting so usage errors get exit 2.
+    Plan probePlan;
+    std::string planErr;
+    if (!buildPlan(a.cfg, probePlan, &planErr)) {
+        std::fprintf(stderr, "error: %s\n", planErr.c_str());
+        if (a.json) std::printf("{\"ok\":false,\"error\":%s,\"exitCode\":2}\n", jsonString(planErr).c_str());
+        return 2;
+    }
+
+    bool isOptimal = probePlan.stages.front().kind == 1; // SK_Optimal
+    std::string cacheFile = kociembaCachePath(a.cacheDir);
+    std::string cacheStatus;
+    bool cacheLoaded = false;
+    if (isOptimal && !a.noCache) {
+        std::string cerr;
+        if (loadKociembaCache(cacheFile, &cerr)) {
+            cacheLoaded = true;
+            cacheStatus = "loaded from " + cacheFile;
+        } else {
+            cacheStatus = "will build (cache miss)";
+        }
+    }
+
+    std::string progMode = a.progressMode;
+    if (a.noProgress) progMode = "none";
+    if (progMode == "auto") {
+        if (a.jsonl) progMode = "jsonl";
+        else if (CUBE_ISATTY(fileno(stderr))) progMode = "tty";
+        else progMode = "none";
+    }
+    if (progMode != "auto" && progMode != "tty" && progMode != "jsonl" && progMode != "none") {
+        std::fprintf(stderr, "error: unknown --progress mode '%s'\n", progMode.c_str());
+        return 2;
+    }
+
+    SolveSession session;
+    session.onProgress = [&](const Progress& p) {
+        if (progMode == "none") return;
+        if (progMode == "jsonl") {
+            std::fprintf(stderr, "%s\n", progressToJson(p).c_str());
+            std::fflush(stderr);
+            return;
+        }
+        // tty: throttled single-line redraw; always print substantive transitions.
+        static auto lastDraw = std::chrono::steady_clock::now();
+        bool important = p.kind == "done" || p.kind == "error" || p.phase == "done" ||
+                         p.phase == "ready" || p.done || p.cancelled;
+        auto now = std::chrono::steady_clock::now();
+        double since = std::chrono::duration<double, std::milli>(now - lastDraw).count();
+        if (!important && since < 60.0) return;
+        lastDraw = now;
+        std::string line = formatProgressLine(p);
+        std::fprintf(stderr, "\r\x1b[2K%s", line.c_str());
+        if (important) std::fprintf(stderr, "\n");
+        std::fflush(stderr);
+    };
+
+    gInterrupted = 0;
+    void (*prevSig)(int) = std::signal(SIGINT, onSigInt);
+    if (!session.start(cube, a.cfg, &err)) {
+        std::signal(SIGINT, prevSig);
+        if (a.json) {
+            std::printf("{\"ok\":false,\"error\":%s,\"exitCode\":3}\n", jsonString(err).c_str());
+        } else {
+            std::fprintf(stderr, "error: %s\n", err.c_str());
+        }
+        // Distinguish precondition/config errors (2) from invalid cube input (3).
+        bool precondition = err.find("precondition failed") != std::string::npos;
+        return precondition ? 2 : 3;
+    }
+
+    SolveStatus status = SolveStatus::Running;
+    while (status == SolveStatus::Running) {
+        if (gInterrupted) session.cancel();
+        uint64_t budget = isOptimal ? 400000ull : 2000000ull;
+        status = session.step(budget);
+    }
+    std::signal(SIGINT, prevSig);
+
+    // Persist freshly generated Kociemba tables.
+    if (isOptimal && !a.noCache && status == SolveStatus::Done && !cacheLoaded) {
+        ensureDir(a.cacheDir);
+        std::string serr;
+        if (saveKociembaCache(cacheFile, &serr)) cacheStatus = "built and saved to " + cacheFile;
+        else cacheStatus = "built (cache not saved: " + serr + ")";
+    } else if (isOptimal && cacheLoaded) {
+        // keep loaded status
+    }
+
+    if (status == SolveStatus::Cancelled) {
+        std::string msg = "cancelled";
+        if (a.json) {
+            std::printf("%s\n", solutionToJson(cube, session, a.cfg, &msg, 4).c_str());
+        } else {
+            if (progMode == "tty") std::fprintf(stderr, "\n");
+            std::fprintf(stderr, "Cancelled.\n");
+        }
+        return 4;
+    }
+    if (status == SolveStatus::Error) {
+        std::string msg = session.error();
+        if (a.json) {
+            std::printf("%s\n", solutionToJson(cube, session, a.cfg, &msg, 4).c_str());
+        } else {
+            if (progMode == "tty") std::fprintf(stderr, "\n");
+            std::fprintf(stderr, "error: %s\n", msg.c_str());
+        }
+        return 4;
+    }
+
+    if (a.json) {
+        std::printf("%s\n", solutionToJson(cube, session, a.cfg, nullptr, 0).c_str());
+    } else {
+        if (progMode == "tty") std::fprintf(stderr, "\n");
+        printHumanResult(cube, session, a.cfg, cacheStatus);
+    }
+    return 0;
+}
+
+int cmdMethods(const std::vector<std::string>& args) {
+    bool json = false;
+    for (const auto& arg : args) {
+        if (arg == "--json") json = true;
+        else if (arg == "-h" || arg == "--help") {
+            std::printf("Usage: cube-solver methods [--json]\n");
+            return 0;
+        } else {
+            std::fprintf(stderr, "error: unknown methods option '%s'\n", arg.c_str());
+            return 2;
+        }
+    }
+    if (json) {
+        std::printf("%s", describeMethodsJson().c_str());
+        return 0;
+    }
+    std::printf("Methods: optimal, cfop, roux, zz, petrus, bld\n\n");
+    std::printf("Optimal:\n  Two-phase Kociemba. Modes: fast (first solution), optimal (proven optimal).\n");
+    std::printf("  Metrics: HTM (default), QTM.\n\n");
+    std::printf("CFOP:\n  cross -> f2l -> last layer. LL plans: oll_pll (ollLooks 1/2, pllLooks 1/2),\n");
+    std::printf("  coll_epll, ollcp_epll, zbll (ZBLS->ZBLL), zbls_zbll, wv (EOCross->F2L-1->WV->PLL),\n");
+    std::printf("  vhls (F2L-1->VHLS->COLL->EPLL), custom (comma-separated: eoll,ocll,oll,cpll,epll,\n");
+    std::printf("  pll,coll,ollcp,zbls,zbll,wv,vhls).\n");
+    std::printf("  Neutrality: fixed, opposite, full. NN options: --oll-looks, --pll-looks, --custom-chain,\n");
+    std::printf("  --neutrality, --stop-after.\n\n");
+    std::printf("Roux:\n  fb -> sb -> cmll -> lse_eo -> lse_ulur -> lse_l4e (or --roux-eolr: eolr -> lse_l4e).\n");
+    std::printf("  Options: --neutrality, --roux-eolr, --roux-right-block, --stop-after (fb, sb, cmll, ...).\n\n");
+    std::printf("ZZ:\n  eoline (or --zz-cross: eocross) -> f2l -> last layer (same LL plans as CFOP).\n");
+    std::printf("Petrus:\n  p222 -> p223 -> eo -> (cross_edge -> f2l3 for advanced LL) -> f2l -> last layer.\n\n");
+    std::printf("BLD:\n  Old Pochmann or M2 edges + Old Pochmann corners, Speffz memo, grouped execution.\n");
+    std::printf("  Option: --bld-edges m2|op.\n\n");
+    std::printf("Single stages (--single-stage ID):\n  cross, f2l, f2l3, f2l_last, f2l_last_eo, eoll, ocll, oll, cpll, epll, pll,\n");
+    std::printf("  coll, ollcp, zbls, vhls, wv, zbll, eoline, eocross, zzf2l, fb, sb, cmll, lse_eo,\n");
+    std::printf("  lse_ulur, lse_l4e, p222, p223, petrus_eo, petrus_crossedge, petrus_f2l, optimal, bld.\n\n");
+    std::printf("Use `cube-solver methods --json` for the full machine-readable registry.\n");
+    return 0;
+}
+
+int cmdTables(const std::vector<std::string>& args) {
+    std::string sub = "status";
+    std::string cacheDir = defaultCacheDir();
+    bool json = false;
+    bool haveSub = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg == "--json") json = true;
+        else if (arg == "--cache-dir") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "error: missing value for --cache-dir\n");
+                return 2;
+            }
+            cacheDir = args[++i];
+        } else if (arg == "-h" || arg == "--help") {
+            std::printf("Usage: cube-solver tables [status|build|clear] [--cache-dir DIR] [--json]\n");
+            return 0;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "error: unknown tables option '%s'\n", arg.c_str());
+            return 2;
+        } else if (!haveSub) {
+            sub = lower(arg);
+            haveSub = true;
+        } else {
+            std::fprintf(stderr, "error: unexpected tables argument '%s'\n", arg.c_str());
+            return 2;
+        }
+    }
+    if (sub != "status" && sub != "build" && sub != "clear") {
+        std::fprintf(stderr, "error: unknown tables command '%s' (use status, build or clear)\n", sub.c_str());
+        return 2;
+    }
+    std::string path = kociembaCachePath(cacheDir);
+    std::error_code ec;
+    bool exists = std::filesystem::exists(path, ec);
+    uint64_t fileSize = exists ? static_cast<uint64_t>(std::filesystem::file_size(path, ec)) : 0;
+    if (sub == "status") {
+        bool valid = false;
+        std::string loadErr;
+        if (exists) valid = loadKociembaCache(path, &loadErr);
+        if (json) {
+            std::printf("{\"cached\":%s,\"valid\":%s,\"path\":%s,\"bytes\":%llu}\n",
+                        exists ? "true" : "false", valid ? "true" : "false", jsonString(path).c_str(),
+                        static_cast<unsigned long long>(fileSize));
+        } else if (!exists) {
+            std::printf("Kociemba tables: not cached (will build on first optimal solve: %s)\n", path.c_str());
+        } else {
+            std::printf("Kociemba tables: %s at %s (%llu bytes)\n",
+                        valid ? "valid" : "invalid/corrupt", path.c_str(),
+                        static_cast<unsigned long long>(fileSize));
+        }
+        return valid || !exists ? 0 : 4;
+    }
+    if (sub == "clear") {
+        std::error_code rmec;
+        bool removed = std::filesystem::remove(path, rmec);
+        if (json) {
+            std::printf("{\"cleared\":%s,\"path\":%s}\n", removed ? "true" : "false", jsonString(path).c_str());
+        } else {
+            std::printf(removed ? "Removed %s\n" : "No cache file at %s\n", path.c_str());
+        }
+        return 0;
+    }
+    // build
+    if (exists) {
+        std::string loadErr;
+        if (loadKociembaCache(path, &loadErr)) {
+            if (json) {
+                std::printf("{\"ok\":true,\"cached\":true,\"path\":%s,\"bytes\":%llu}\n",
+                            jsonString(path).c_str(), static_cast<unsigned long long>(fileSize));
+            } else {
+                std::printf("Kociemba tables already cached at %s\n", path.c_str());
+            }
+            return 0;
+        }
+    }
+    auto tables = kociembaTables();
+    Timer timer;
+    bool tty = CUBE_ISATTY(fileno(stderr)) && !json;
+    auto last = std::chrono::steady_clock::now();
+    while (!tables->distReady()) {
+        tables->stepBuild(400000);
+        if (tty) {
+            auto now = std::chrono::steady_clock::now();
+            double since = std::chrono::duration<double, std::milli>(now - last).count();
+            if (since >= 60.0 || tables->distReady()) {
+                last = now;
+                uint64_t done = tables->tableStatesDone(), total = tables->tableStatesTotal();
+                std::fprintf(stderr, "\r\x1b[2KBuilding optimal tables: %s/%s (%d%%) | %.1f ms",
+                             formatInt(done).c_str(), formatInt(total).c_str(),
+                             static_cast<int>(total ? 100.0 * done / total : 0.0), timer.ms());
+                if (tables->distReady()) std::fprintf(stderr, "\n");
+                std::fflush(stderr);
+            }
+        }
+    }
+    ensureDir(cacheDir);
+    std::string serr;
+    bool saved = saveKociembaCache(path, &serr);
+    if (json) {
+        std::error_code bec;
+        uint64_t savedSize = saved && std::filesystem::exists(path, bec)
+                                 ? static_cast<uint64_t>(std::filesystem::file_size(path, bec))
+                                 : 0;
+        std::printf("{\"ok\":%s,\"cached\":%s,\"path\":%s,\"bytes\":%llu,\"elapsedMs\":%s%s}\n",
+                    saved ? "true" : "false", saved ? "true" : "false", jsonString(path).c_str(),
+                    static_cast<unsigned long long>(savedSize),
+                    formatJsonDouble(timer.ms()).c_str(),
+                    saved ? "" : (",\"error\":" + jsonString(serr)).c_str());
+    } else if (saved) {
+        std::printf("Built Kociemba tables in %s and saved to %s\n", formatSeconds(timer.ms()).c_str(),
+                    path.c_str());
+    } else {
+        std::fprintf(stderr, "Tables built in %s but cache could not be saved: %s\n",
+                     formatSeconds(timer.ms()).c_str(), serr.c_str());
+    }
+    return saved ? 0 : 4;
+}
+
+int cmdValidate(const std::vector<std::string>& args) {
+    SolveArgs a;
+    a.cacheDir = defaultCacheDir();
+    std::string err;
+    std::vector<std::string> positional;
+    bool json = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg == "--json") json = true;
+        else if (arg == "-h" || arg == "--help") {
+            std::printf("Usage: cube-solver validate [SCRAMBLE | --facelets 54-CHARS | -] [--json]\n");
+            return 0;
+        } else if (arg == "--facelets") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "error: missing value for --facelets\n");
+                return 2;
+            }
+            a.facelets = args[++i];
+            a.haveFacelets = true;
+        } else if (arg == "-" || arg.empty() || arg[0] != '-') {
+            positional.push_back(arg);
+        } else {
+            std::fprintf(stderr, "error: unknown validate option '%s'\n", arg.c_str());
+            return 2;
+        }
+    }
+    if (positional.size() == 1) {
+        a.positional = positional[0];
+        a.havePositional = true;
+    } else if (positional.size() > 1) {
+        std::string joined;
+        for (size_t i = 0; i < positional.size(); ++i) {
+            if (i) joined += " ";
+            joined += positional[i];
+        }
+        a.positional = joined;
+        a.havePositional = true;
+    }
+    Cube cube;
+    bool usageError = false;
+    bool ok = resolveCubeFromArgs(a, "validate", cube, err, &usageError);
+    if (ok) {
+        std::string verr;
+        ok = isValidState(cube, &verr);
+        if (!ok) err = "invalid cube state: " + verr;
+    }
+    if (json) {
+        if (ok) {
+            std::printf("{\"ok\":true,\"valid\":true,\"facelets\":%s}\n",
+                        jsonString(faceletsToString(toFacelets(cube))).c_str());
+        } else {
+            std::printf("{\"ok\":false,\"valid\":false,\"error\":%s}\n", jsonString(err).c_str());
+        }
+    } else if (ok) {
+        std::printf("Valid 3x3 state.\nFacelets: %s\n", faceletsToString(toFacelets(cube)).c_str());
+    } else {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+    }
+    if (ok) return 0;
+    return usageError ? 2 : 3;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
+    if (args.empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+        printUsage();
+        return args.empty() ? 2 : 0;
+    }
+    const std::string cmd = args[0];
+    std::vector<std::string> rest(args.begin() + 1, args.end());
+    if (cmd == "version" || cmd == "--version" || cmd == "-v") {
+        std::printf("cube-solver %s\n", CLI_VERSION);
+        return 0;
+    }
+    if (cmd == "solve") return cmdSolve(rest);
+    if (cmd == "methods") return cmdMethods(rest);
+    if (cmd == "tables") return cmdTables(rest);
+    if (cmd == "validate") return cmdValidate(rest);
+    std::fprintf(stderr, "error: unknown command '%s' (try `cube-solver help`)\n", cmd.c_str());
+    return 2;
+}

@@ -132,7 +132,8 @@ inline constexpr int OPPOSITE_FACE[6] = {3, 4, 5, 0, 1, 2};
 int numRotations();
 const Cube& rotationTransform(int orientation);
 // Token in the physical frame equivalent to token `t` in a frame relabelled
-// by a virtual rotation `orientation` (conjugation).
+// by a virtual rotation `orientation` (conjugation). Physical moves and
+// whole-cube rotation tokens (x/y/z) are supported.
 int orientationMapToken(int orientation, int t);
 // Relabel state s by conjugation r^-1 * s * r. Centers of a solved-centre
 // state stay solved. Solving the relabelled state with m'_i and mapping each

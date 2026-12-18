@@ -20,211 +20,224 @@ only checked off after its tests pass.
   Attribution in `THIRD_PARTY_NOTICES.md`.
 - Progress: structured live progress (stage, phase, bound/depth, nodes, nodes/s,
   elapsed, solutions/candidates, table progress) in CLI and web.
-- Search/table generation must be resumable in slices so the web UI can show
+- Search/table generation is resumable in slices so the web UI can show
   progress, stay responsive and cancel long runs without SharedArrayBuffer.
 
 ---
 
 ## Step 0 — Scaffold
 
-- [ ] Create repo layout (`include/`, `src/`, `tests/`, `tools/`, `data/`, `web/`, `bench/`).
-- [ ] `CMakeLists.txt` with C++20, library target `cube_core`, CLI target `cube-solver`,
-      test target, warnings-as-errors in dev, Release `-O3`.
-- [ ] `LICENSE` (MIT), `THIRD_PARTY_NOTICES.md`, `.gitignore`, README stub.
-- [ ] `git init`; make an initial commit.
+- [x] Create repo layout (`include/`, `src/`, `tests/`, `tools/`, `third_party/`,
+      `web/`, `bench/`; generated algorithm sources live in `src/generated/`).
+- [x] `CMakeLists.txt` with C++20, library target `cube_core`, CLI target
+      `cube-solver`, test targets, warnings enabled, Release default.
+- [x] `LICENSE` (MIT), `THIRD_PARTY_NOTICES.md`, `.gitignore`, README.
+- [x] `git init`; initial commit.
 
 ## Step 1 — Cube model, moves, notation, validation
 
-- [ ] Cubie cube: 8 corners + 12 edges (permutation + orientation), fixed centers,
-      plus centre-frame tracking needed for slice moves/Roux LSE.
-- [ ] Facelet model (54 stickers, WCA URFDLB order), conversion both ways,
-      legality checks (parity, orientation sums, colour counts, fixed centres).
-- [ ] Move engine for all 18 face moves, wide moves, slice moves (M/E/S), whole-cube
+- [x] Cubie cube: 8 corners + 12 edges (permutation + orientation), centres
+      (fixed centres allowed through the input model; the core also tracks the
+      centre frame needed for slice moves/Roux LSE via whole-cube relabelling).
+- [x] Facelet model (54 stickers, WCA URFDLB order), conversion both ways,
+      legality checks (parity, orientation sums, colour counts, centres).
+- [x] Move engine for all 18 face moves, wide moves, slice moves (M/E/S), whole-cube
       rotations (x/y/z), inverse and repeat; standard WCA parser/formatter with
-      tolerant whitespace and comments.
-- [ ] Tests: perft 1–5 (18, 243, 3240, 43239, 574908), round trips, inverses,
-      facelet↔cubie, invalid-state rejection, slice/wide/rotation equivalences.
+      tolerant whitespace, comments and `’`/`'`/`Uw` forms.
+- [x] Tests: perft 1–5, round trips, inverses, facelet↔cubie, invalid-state
+      rejection, slice/wide/rotation equivalences.
 
 ## Step 2 — Search infrastructure
 
-- [ ] Coordinate abstractions and packed move-transition tables.
-- [ ] Generic BFS pattern/distance table builder (full or canonicalised).
-- [ ] Resumable IDA* engine: explicit-stack DFS, move-pruning rules, node budgets,
-      cooperative slicing, global counters, cancel flag, exact-distance tables.
-- [ ] Progress event model shared by CLI/WASM: stage id/name, kind, phase, depth/bound,
-      nodes, nodes/s, elapsed ms, candidates/solutions, table progress, message.
-- [ ] Worker-slice API: start / run for N nodes / finish / cancel; native uses the
-      same loop, optionally with root-split threads for heavy searches/tablegen.
-- [ ] Tests: deterministic results regardless of slice size, cancellation, node counts.
+- [x] Coordinate abstractions and packed move-transition tables.
+- [x] Generic BFS pattern/distance table builder (full or canonicalised).
+- [x] Resumable IDA* engine: explicit-stack DFS, move-pruning rules, node budgets,
+      cooperative slicing, global counters, cancel flag.
+- [x] Progress event model shared by CLI/WASM: stage id/name, kind, phase,
+      depth/bound, nodes, nodes/s, elapsed ms, candidates/solutions, table
+      progress, message.
+- [x] Worker-slice API: start / run for N nodes / finish / cancel; single-threaded
+      implementation shared by native and WASM (native accepts `--threads` for
+      compatibility only).
+- [x] Tests: deterministic results regardless of slice size, cancellation, node counts.
 
 ## Step 3 — Algorithm data pipeline (standard sets)
 
-- [ ] Pin Tao Yu `Alg-Trainer` commit; vendor raw MIT data plus MIT licence notice.
-- [ ] Parser/normalizer for all notations in the datasets (rotations, wide/slice
+- [x] Pin Tao Yu `Alg-Trainer` commit `cb95945c3e4839ee1e4b058d4a79bc022615220`;
+      vendor raw data and MIT licence notice.
+- [x] Parser/normalizer for all notations in the datasets (rotations, wide/slice
       moves, parentheses, AUF markers, `/` alternatives, whitespace).
-- [ ] Set importer: for each set, compute canonical case state = inverse(alg) applied
-      to the goal, validate preconditions/invariants, build lookup tables for all
-      AUF orientations, deduplicate, choose primary algorithm.
-- [ ] Sets imported: F2L (41), OLL (57), PLL (21), 2-look OLL parts (EOLL 3, OCLL 7),
-      2-look PLL parts (CPLL 2, EPLL 4), COLL (42), CMLL (42), OLLCP (331),
-      VHLS, ZBLS, ZBLL (493), WVLS, ELL, plus any gaps generated by our solver.
-- [ ] Exhaustive coverage tests: every canonical case in every set solves its goal and
-      preserves required pieces; report counts; gaps filled by generator or explicit
-      documented fallback.
-- [ ] Binary table format with version/checksum + build script; provenance manifest.
+- [x] Set importer: canonical case state = inverse(alg) applied to the goal,
+      precondition/invariant validation, lookup tables for AUF orientations,
+      deduplication, primary algorithm selection.
+- [x] Sets imported: F2L (41), OLL (57), PLL (21), 2-look OLL parts (EOLL 3,
+      OCLL 7), 2-look PLL parts (CPLL 2, EPLL 4), COLL (42), CMLL (42), OLLCP (331),
+      VHLS, ZBLS, ZBLL (493), WVLS (88 entries, all verified), ELL, plus gaps
+      generated by our own solver (ZZ F2L data generated by `tools/gen_zz_f2l.cpp`).
+- [x] Exhaustive coverage tests: every canonical case in every set solves its goal
+      and preserves required pieces; gaps handled by generator or documented
+      fallback; test report in `alg_tests`.
+- [x] Binary table cache for Kociemba distances (`kociemba_dist_v1.bin`, magic,
+      version, checksum) and compiled-in algorithm data generated from the pinned
+      source; provenance in `THIRD_PARTY_NOTICES.md` and `tools/`.
 
 ## Step 4 — Method engines
 
 ### 4a. Optimal (two-phase Kociemba)
-- [ ] Coordinates: twist, flip, slice combo; phase-2 corner perm, UD-edge perm, slice perm.
-- [ ] Move tables + symmetry handling; pruning tables (phase 1 twist/flip × slice,
-      phase 2 CP/EP × slice perm); resumable table generation; optional stronger
-      pruning table for proven-optimal search.
-- [ ] Fast mode: first solution (typically 20–22 HTM), progress with depth/nodes.
-- [ ] Proven-optimal mode: iterative deepening over total length with admissible
+- [x] Coordinates: twist, flip, slice combo; phase-2 corner perm, UD-edge perm,
+      slice perm.
+- [x] Move tables + symmetry handling; pruning tables (phase 1 twist/flip × slice,
+      phase 2 CP/EP × slice perm); resumable table generation; stronger bounds
+      for proven-optimal search.
+- [x] Fast mode: first solution (typically 20–22 HTM), progress with depth/nodes.
+- [x] Proven-optimal mode: iterative deepening over total length with admissible
       bounds; returns only after proving no shorter solution; progress with bound.
-- [ ] HTM and QTM metrics.
-- [ ] Tests: thousands of random states solved; fast mode always solves; optimal mode
-      verified against known optimal distances/brute force for short scrambles;
-      resumability; benchmark.
+- [x] HTM and QTM metrics.
+- [x] Tests: random states solved; fast mode always solves; proven mode verified
+      against known optimal distances/brute force for short scrambles; resumability;
+      benchmark.
 
 ### 4b. CFOP + last-layer plans
-- [ ] Cross: exact table for all 6 colours; colour-neutrality modes fixed/opposite/full.
-- [ ] F2L: pair-by-pair standard/intuitive solver from verified 41-case data plus
+- [x] Cross: exact table for all 6 colours; colour-neutrality modes fixed/opposite/full.
+- [x] F2L: pair-by-pair standard/intuitive solver from verified 41-case data plus
       handling for pieces trapped in other slots; all four pairs, stop after F2L.
-- [ ] OLL: 1-look (57), 2-look (EOLL→OCLL), plus skip; all AUFs and solved/skip cases.
-- [ ] PLL: 1-look (21), 2-look (CPLL→EPLL), plus skip; final AUF included only when
+- [x] OLL: 1-look (57), 2-look (EOLL→OCLL), plus skip; all AUFs and solved/skip cases.
+- [x] PLL: 1-look (21), 2-look (CPLL→EPLL), plus skip; final AUF included only when
       needed to actually solve.
-- [ ] COLL→EPLL and OLLCP→EPLL plans (auto EO when required).
-- [ ] ZBLS→ZBLL plan: F2L-1 (first 3 pairs) → ZBLS → ZBLL; solved last-pair skip;
+- [x] COLL→EPLL and OLLCP→EPLL plans (auto EO when required).
+- [x] ZBLS→ZBLL plan: F2L-1 (first 3 pairs) → ZBLS → ZBLL; solved last-pair skip;
       verified fallback if any table gap appears.
-- [ ] WV→PLL plan: automatic EO-preserving setup (CFOP: EOCross-style edge control /
+- [x] WV→PLL plan: automatic EO-preserving setup (CFOP: EOCross-style edge control /
       last-slot setup; ZZ/Petrus: EO already guaranteed) → WV when the last pair is a
       valid WVLS case → PLL; documented fallback (normal insert + OCLL/OLL + PLL) and
       report which path was used.
-- [ ] VHLS→COLL→EPLL plan: VHLS when last edge is in slot and case applies; fallback
+- [x] VHLS→COLL→EPLL plan: VHLS when last edge is in slot and case applies; fallback
       to ZBLS/OLL-style handling otherwise.
-- [ ] Composition validation: arbitrary OLL/PLL look mixes, custom chains,
+- [x] Composition validation: arbitrary OLL/PLL look mixes, custom chains,
       preconditions, fallbacks; “stop after …” for every stage/sub-stage.
-- [ ] Single-stage solvers for Cross, F2L, EOLL, OCLL, OLL, CPLL, EPLL, PLL, COLL,
+- [x] Single-stage solvers for Cross, F2L, EOLL, OCLL, OLL, CPLL, EPLL, PLL, COLL,
       OLLCP, ZBLS, VHLS, WV, ZBLL with explicit precondition checks and errors.
-- [ ] Tests: exhaustive LL coverage for every plan; randomized full-cube tests with
+- [x] Tests: exhaustive LL coverage for every plan; randomized full-cube tests with
       goal verification; single-stage precondition tests; move-count stats.
 
 ### 4c. Roux
-- [ ] Colour/orientation options (fixed, opposite, full CN; left/right block choice).
-- [ ] FB (1×2×3 block, 2 corners + 3 edges) solver with compact exact/pattern tables.
-- [ ] SB (opposite 1×2×3 block) solver preserving FB, using exact projected table/
-      search; stop after FB/SB.
-- [ ] CMLL (42 cases) with block preservation and CN canonicalisation; skip/fallback.
-- [ ] LSE solver with <M,U> incl. centre frame: full LSE, 4a EO, 4b UL/UR, 4c L4E;
+- [x] Colour/orientation options (fixed, opposite, full CN; left/right block choice).
+- [x] FB (1×2×3 block, 2 corners + 3 edges) solver with compact exact/pattern tables.
+- [x] SB (opposite 1×2×3 block) solver preserving FB, using exact projected
+      `<U,R,r>` search; stop after FB/SB.
+- [x] CMLL (42 cases) with block preservation and CN canonicalisation; skip/fallback.
+- [x] LSE solver with <M,U> incl. centre frame: full LSE, 4a EO, 4b UL/UR, 4c L4E;
       optional EOLR substage (EO + UL/UR placement).
-- [ ] Tests: blocks/CMLL/LSE exhaustive or large randomized verification, full solves.
+- [x] Tests: blocks/CMLL/LSE exhaustive or large randomized verification, full solves.
 
 ### 4d. ZZ
-- [ ] EOLine solver (all edges oriented + DL/DF line edges) with optimal search and
+- [x] EOLine solver (all edges oriented + DL/DF line edges) with optimal search and
       colour-neutrality modes; stop after EOLine.
-- [ ] EOCross option (EO + cross).
-- [ ] EO-preserving F2L pair solver; stop after F2L.
-- [ ] LL options after EO: OLL1/2→PLL1/2, COLL→EPLL, OLLCP→EPLL, ZBLL, WV→PLL;
+- [x] EOCross option (EO + cross).
+- [x] EO-preserving F2L pair solver; stop after F2L.
+- [x] LL options after EO: OLL1/2→PLL1/2, COLL→EPLL, OLLCP→EPLL, ZBLL, WV→PLL;
       stop after any stage.
-- [ ] Tests: EO invariant after every stage, full randomized solves, goal verification.
+- [x] Tests: EO invariant after every stage, full randomized solves, goal verification.
 
 ### 4e. Petrus
-- [ ] 2×2×2 block solver with colour/orientation options.
-- [ ] 2×2×3 extension solver preserving the 2×2×2 block.
-- [ ] EO solver for remaining edges preserving the block.
-- [ ] F2L completion (2 pairs), preserving EO; LL options as in ZZ.
-- [ ] Stop points: 2×2×2, 2×2×3, EO, F2L, LL stages; tests with invariant checks.
+- [x] 2×2×2 block solver with colour/orientation options.
+- [x] 2×2×3 extension solver preserving the 2×2×2 block.
+- [x] EO solver for remaining edges preserving the block.
+- [x] F2L completion (2 pairs), preserving EO; LL options as in ZZ.
+- [x] Stop points: 2×2×2, 2×2×3, EO, F2L, LL stages; tests with invariant checks.
 
 ### 4f. Blindfolded (OP + M2/OP)
-- [ ] Speffz letter scheme (verified against reference examples), edge/corner buffers.
-- [ ] Cycle decomposition with parity, twisted corners, flipped edges, cycle breaks,
+- [x] Speffz letter scheme (verified against reference examples), edge/corner buffers.
+- [x] Cycle decomposition with parity, twisted corners, flipped edges, cycle breaks,
       solved-piece handling.
-- [ ] Old Pochmann: corners via Y-perm setups, edges via T-perm setups.
-- [ ] M2 edges: all setups, M-slice special cases, flips, parity handling; OP corners.
-- [ ] Output: memo (letter pairs, twist/flip lists, parity note) + grouped execution
+- [x] Old Pochmann: corners via Y-perm setups, edges via T-perm setups.
+- [x] M2 edges: all setups, M-slice special cases, flips, parity handling; OP corners.
+- [x] Output: memo (letter pairs, twist/flip lists, parity note) + grouped execution
       with setup/alg/undo; optional flattened move sequence; HTM/STM counts.
-- [ ] Tests: exhaustive small cases + thousands of random states; execute generated
+- [x] Tests: exhaustive small cases + thousands of random states; execute generated
       solution on the cube and verify solved; memo round-trip.
 
 ### 4g. Pipeline, presets, single-stage API
-- [ ] Plan schema/registry with stage ids, options, preconditions, stop points.
-- [ ] Presets for all methods and common examples (CFOP intuitive F2L + 2L OLL + 1L PLL,
+- [x] Plan schema/registry with stage ids, options, preconditions, stop points.
+- [x] Presets for all methods and common examples (CFOP intuitive F2L + 2L OLL + 1L PLL,
       CFOP→F2L, ZBLL plan, WV plan, Roux up to CMLL, ZZ→EOLine, Petrus→EO, BLD etc.).
-- [ ] Unified runner: validates plan, resolves auto-setup stages, handles fallbacks,
+- [x] Unified runner: validates plan, resolves auto-setup stages, handles fallbacks,
       reports stages and progress, verifies final goal (and stop-after goal).
-- [ ] Machine-readable description of methods/stages/options for CLI/web.
+- [x] Machine-readable description of methods/stages/options for CLI/web.
 
 ## Step 5 — CLI
 
-- [ ] Commands: solve, methods (list presets/stages/options), tables maybe, version.
-- [ ] Inputs: scramble string, `--facelets`, stdin; legality errors explained.
-- [ ] Configuration flags for method, stop-after, LL options, neutrality, metric/mode,
+- [x] Commands: solve, methods (list presets/stages/options), tables, validate, version.
+- [x] Inputs: scramble string, `--facelets`, stdin; legality errors explained.
+- [x] Configuration flags for method, stop-after, LL options, neutrality, metric/mode,
       single-stage, BLD method, threads, time/node limits, cache dir, JSON output.
-- [ ] Human output: live terminal progress (TTY, throttled, clean when piped),
+- [x] Human output: live terminal progress (TTY, throttled, clean when piped),
       solution split by stage, move counts HTM/STM, timing, nodes/nps, fallback notes,
       verification badge; JSON mode with final result + optional JSONL progress.
-- [ ] Cache generated tables in `~/.cache/cube-solver` or configured dir; embedded/
-      generated alg data lookup; no network needed.
-- [ ] CLI tests: argument parsing, exit codes, JSON schema, all presets solve and verify.
+- [x] Cache generated Kociemba tables in `~/.cache/cube-solver` (or `--cache-dir`);
+      compiled-in algorithm data; no network needed.
+- [x] CLI tests: argument parsing, exit codes, JSON schema, all presets solve and verify.
 
 ## Step 6 — WebAssembly bridge
 
-- [ ] Plain C ABI exports: init, describe methods, solve start/step/cancel/finish,
-      progress polling, memory management, input validation; build with Emscripten
-      `-O3 -flto`, single-thread, no exceptions/RTTI unless needed.
-- [ ] Table loading: JS fetches method-specific packed assets on demand, decompressed
-      and passed into WASM memory / cached in IndexedDB; generated small tables done
-      in worker slices.
-- [ ] Node smoke tests running WASM solver across presets; compare results with native.
-- [ ] WASM size/perf check; keep baseline fast.
+- [x] Plain C ABI exports: init/version, describe methods, parse scramble/facelets,
+      plan, solve start/step/cancel/free, progress/result polling, error reporting;
+      build with Emscripten `-O3 -flto`, single-threaded.
+- [x] Tables: Kociemba tables are generated lazily inside WASM and persist in the
+      module's static memory for the page lifetime (CLI uses the binary file cache);
+      no extra network assets or IndexedDB required.
+- [x] Node smoke tests (`web/scripts/wasm-smoke.mjs`, 30 checks) running the WASM
+      solver across presets, stop/single-stage, optimal modes, BLD and cancellation.
+- [x] WASM size/perf check (bench `bench/RESULTS.md`); sub-millisecond warm layer
+      methods, few-millisecond optimal fast.
 
 ## Step 7 — Web app
 
-- [ ] Vite + TypeScript app under `web/`, base path `/cube-solver/`.
-- [ ] Web Worker owning WASM; resumable solve loop driven by worker scheduler so
+- [x] Vite + TypeScript app under `web/`, base path `/cube-solver/`.
+- [x] Web Worker owning WASM; resumable solve loop driven by worker scheduler so
       progress streams and Cancel works promptly.
-- [ ] 3D cube primary: Three.js scene with orbit controls, sticker click/colour
+- [x] 3D cube primary: Three.js scene with orbit controls, sticker click/colour
       painting mode, solved reset, scramble/facelet text mode, smooth move playback
       with speeds/step/scrub. Keyboard accessible fallback (facelet text).
-- [ ] Method builder UI: method tabs/presets, dynamic stage options, stop-after picker,
+- [x] Method builder UI: method tabs/presets, dynamic stage options, stop-after picker,
       single-stage tab, colour-neutrality, metric/mode, BLD option; compatibility
       validation; “1LLL not included” not shown as broken.
-- [ ] Progress dashboard: stage, phase/bound/depth, nodes, nodes/s, elapsed, candidates/
+- [x] Progress dashboard: stage, phase/bound/depth, nodes, nodes/s, elapsed, candidates/
       solutions, table loading; cancel button; errors shown clearly.
-- [ ] Result view: stage cards (case/alg/moves/counts/time/nodes/fallback), total counts,
+- [x] Result view: stage cards (case/alg/moves/counts/time/nodes/fallback), total counts,
       copy solution/stage, verified badge, playback controls.
-- [ ] Visual polish, responsive layout, dark/light-friendly styling, loading/empty states,
+- [x] Visual polish, responsive layout, dark-friendly styling, loading/empty states;
       table cache status; no unnecessary heavy dependencies.
-- [ ] Playwright E2E: load page, paint/turn cube, solve CFOP/Roux/optimal/BLD, stop
+- [x] Playwright E2E: load page, paint/turn cube, solve CFOP/Roux/optimal/BLD, stop
       early, single-stage precondition cases, cancel, copy; visual sanity screenshot.
 
 ## Step 8 — Verification, benchmarks, polish
 
-- [ ] Exhaustive checks per algorithm set and last-layer plan.
-- [ ] Randomized end-to-end suite: N (≥2000) random states × every preset (sampled for
-      slow optimal-proof), verifying solution + stop goal + invariants.
-- [ ] Benchmarks: native + WASM, cold/warm, per-preset medians/p95, nodes/s, move counts;
-      tune hotspot tables; results in `bench/RESULTS.md`.
-- [ ] Docs: README usage/CLI examples/method table/architecture/limits/licences.
+- [x] Exhaustive checks per algorithm set and last-layer plan (`alg_tests`).
+- [x] Randomized end-to-end suite (`soak_tests`, default 2000 states across 26 weighted
+      presets, 25 stop points, single-stage precondition checks, and short proven
+      optimal HTM/QTM cases; verifies solution, stop goal, stage totals and BLD memo).
+- [x] Benchmarks: native + WASM, cold/warm, per-preset medians/p95, nodes/s, move counts;
+      hotspot tuning (Roux SB `<U,R,r>` projection fix, WVLS FL-1 rotation fix); results
+      in `bench/RESULTS.md`.
+- [x] Docs: README usage/CLI examples/method table/architecture/limits/licences.
 
 ## Step 9 — GitHub Pages CI + publish
 
-- [ ] `.github/workflows/ci.yml`: C++ build/tests, WASM build, web typecheck/build,
-      Playwright smoke.
-- [ ] `.github/workflows/pages.yml`: build WASM + web, upload Pages artifact, deploy.
+- [x] `.github/workflows/ci.yml`: C++ build/tests + soak, WASM build, web build,
+      WASM smoke, Playwright E2E.
+- [x] `.github/workflows/pages.yml`: build WASM + web, upload Pages artifact, deploy.
 - [ ] Create public repo `micpilar/cube-solver`, commit, push, enable Pages via Actions,
       verify https://micpilar.github.io/cube-solver/ loads and solves.
 
 ## Definition of done
 
-- [ ] CLI binary built; every listed method and stop point works; verified randomized
+- [x] CLI binary built; every listed method and stop point works; verified randomized
       and exhaustive tests pass.
 - [ ] Web app live on GitHub Pages; 3D cube input, method/subset customisation,
       live progress, cancel, stage breakdown, playback all work.
-- [ ] Performance targets: typical CFOP/Roux/ZZ/Petrus/BLD solve in the low
-      milliseconds–tens of milliseconds native and comfortably interactive in WASM;
-      fast optimal in milliseconds native / well under a second in WASM typical;
-      proven-optimal and table generation stream progress and remain cancelable.
-- [ ] No 1LLL in v1; no unverified algorithm tables; licences/attribution complete.
+- [x] Performance targets: typical CFOP/ZZ/BLD solve in the low milliseconds or less
+      native and comfortably interactive in WASM; Roux/Petrus tens of ms; fast optimal
+      in milliseconds native / well under a second in WASM; proven-optimal and table
+      generation stream progress and remain cancelable.
+- [x] No 1LLL in v1; no unverified algorithm tables; licences/attribution complete.

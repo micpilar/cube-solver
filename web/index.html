@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#070b14" />
+    <meta
+      name="description"
+      content="Fast 3x3x3 cube solver with Optimal, CFOP, Roux, ZZ, Petrus and blindfolded methods. 3D cube input and playback, live engine progress."
+    />
+    <title>Cube Solver — 3×3×3 optimal, CFOP, Roux, ZZ, Petrus &amp; BLD</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Cube Solver home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="34" height="34" fill="none">
+              <path d="M24 4 42 14v20L24 44 6 34V14L24 4Z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+              <path d="M6 14l18 10 18-10M24 24v20" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+              <path d="M15 9l18 10M33 9 15 19" stroke="currentColor" stroke-width="1.6" opacity=".55" />
+            </svg>
+          </span>
+          <span class="brand-text">
+            <strong>Cube Solver</strong>
+            <small>3×3×3 · C++ core in WebAssembly</small>
+          </span>
+        </a>
+        <div class="topbar-right">
+          <span id="engineStatus" class="status-pill loading" role="status">
+            <span class="status-dot"></span>
+            <span id="engineStatusText">Loading engine…</span>
+          </span>
+          <a class="top-link" href="https://github.com/micpilar/cube-solver" target="_blank" rel="noreferrer">
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </header>
+
+      <main class="layout">
+        <!-- ============================= 3D CUBE PANEL ============================= -->
+        <section class="panel cube-panel" aria-labelledby="cubeHeading">
+          <div class="panel-head cube-head">
+            <div class="cube-head-title">
+              <h1 id="cubeHeading">Interactive cube</h1>
+              <span id="cubeModeBadge" class="mode-badge">Input state</span>
+            </div>
+            <button id="resetViewBtn" class="icon-btn" type="button" title="Reset camera view" aria-label="Reset camera view">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7" />
+                <path d="M3 4v5h5" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="cube-stage">
+            <div id="cubeViewport" class="cube-viewport"></div>
+
+            <div class="cube-overlay cube-overlay-top">
+              <div id="paintHint" class="hint-chip hidden">
+                <span class="hint-dot"></span>
+                Painting: click a sticker · drag to orbit
+              </div>
+              <div id="playbackBadge" class="hint-chip playback-chip hidden">
+                <span class="hint-dot"></span>
+                <span id="playbackBadgeText">Solution playback</span>
+              </div>
+            </div>
+
+            <div class="cube-overlay cube-overlay-bottom">
+              <div id="playbackBar" class="playback-bar hidden" role="group" aria-label="Solution playback">
+                <button id="playPrevBtn" class="icon-btn" type="button" title="Previous move" aria-label="Previous move">⏮</button>
+                <button id="playPauseBtn" class="play-btn" type="button" title="Play solution" aria-label="Play solution">▶</button>
+                <button id="playNextBtn" class="icon-btn" type="button" title="Next move" aria-label="Next move">⏭</button>
+                <div class="playback-meta">
+                  <div class="playback-line">
+                    <span id="playbackStage" class="playback-stage">Ready to play</span>
+                    <span id="playbackCounter" class="playback-counter">0 / 0</span>
+                  </div>
+                  <input id="playbackScrubber" class="playback-scrubber" type="range" min="0" max="0" value="0" step="1" aria-label="Playback position" />
+                </div>
+                <select id="playbackSpeed" class="speed-select" aria-label="Playback speed">
+                  <option value="0.5">0.5×</option>
+                  <option value="1">1×</option>
+                  <option value="2" selected>2×</option>
+                  <option value="4">4×</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="cube-toolbar">
+            <div class="tool-group">
+              <button id="randomScrambleBtn" class="btn secondary" type="button">
+                <span aria-hidden="true">🎲</span> Random scramble
+              </button>
+              <button id="resetCubeBtn" class="btn ghost" type="button">Reset solved</button>
+              <button id="paintToggleBtn" class="btn ghost toggle-btn" type="button" aria-pressed="false">
+                <span class="paint-icon" aria-hidden="true"></span> Paint stickers
+              </button>
+            </div>
+            <div id="paintPalette" class="palette hidden" role="group" aria-label="Sticker colour">
+              <button class="swatch-chip active" type="button" data-color="U" style="--sw:#f4f6fb" aria-pressed="true"><span class="swatch-dot"></span>White</button>
+              <button class="swatch-chip" type="button" data-color="R" style="--sw:#e03636" aria-pressed="false"><span class="swatch-dot"></span>Red</button>
+              <button class="swatch-chip" type="button" data-color="F" style="--sw:#2fa85a" aria-pressed="false"><span class="swatch-dot"></span>Green</button>
+              <button class="swatch-chip" type="button" data-color="D" style="--sw:#f5cf38" aria-pressed="false"><span class="swatch-dot"></span>Yellow</button>
+              <button class="swatch-chip" type="button" data-color="L" style="--sw:#f28a1c" aria-pressed="false"><span class="swatch-dot"></span>Orange</button>
+              <button class="swatch-chip" type="button" data-color="B" style="--sw:#2767e8" aria-pressed="false"><span class="swatch-dot"></span>Blue</button>
+            </div>
+          </div>
+
+          <div class="state-row">
+            <span id="stateStatusDot" class="state-dot valid" aria-hidden="true"></span>
+            <span id="stateStatus" class="state-status">Solved cube — ready as input</span>
+            <span id="stateMeta" class="state-meta"></span>
+          </div>
+
+          <div class="input-grid">
+            <div class="field">
+              <label for="scrambleInput">Scramble</label>
+              <div class="inline-field">
+                <input id="scrambleInput" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. R U R' U' F2 L D B' R2 U2" />
+                <button id="applyScrambleBtn" class="btn secondary small" type="button">Apply</button>
+              </div>
+              <p id="scrambleError" class="field-error hidden" role="alert"></p>
+            </div>
+
+            <details class="facelet-details">
+              <summary>
+                Facelet input
+                <span class="summary-hint">54 characters · secondary input</span>
+              </summary>
+              <textarea id="faceletInput" rows="3" spellcheck="false" autocomplete="off" aria-label="Facelet string"></textarea>
+              <div class="facelet-actions">
+                <button id="applyFaceletBtn" class="btn secondary small" type="button">Apply facelets</button>
+                <button id="copyFaceletBtn" class="btn ghost small" type="button">Copy</button>
+                <span id="faceletError" class="field-error" role="alert"></span>
+              </div>
+              <p class="field-help">Order: 9 stickers each of U, R, F, D, L, B (row-major from the standard net). Centre stickers stay fixed.</p>
+            </details>
+          </div>
+        </section>
+
+        <!-- ============================= SOLVER PANEL ============================= -->
+        <section class="panel solver-panel" aria-label="Solver controls, live progress and results">
+          <div class="solver-section">
+            <div class="section-heading">
+              <h2>Method</h2>
+              <span id="methodBlurb" class="section-sub">Pick a solving method and tune every stage.</span>
+            </div>
+            <div id="methodTabs" class="method-tabs" role="tablist" aria-label="Solving method"></div>
+
+            <div id="optionsArea" class="options-area">
+              <!-- Optimal -->
+              <div class="option-field" id="optOptimalMode" data-method="optimal">
+                <span class="option-label">Solver mode</span>
+                <div class="segmented" id="optimalModeGroup" role="group" aria-label="Optimal solver mode">
+                  <button type="button" class="seg-btn active" data-optimal-mode="fast" aria-pressed="true">
+                    <strong>Fast</strong>
+                    <small>First two-phase solution</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-optimal-mode="optimal" aria-pressed="false">
+                    <strong>Proven optimal</strong>
+                    <small>Exhaustive, shortest proof</small>
+                  </button>
+                </div>
+              </div>
+              <div class="option-field" id="optMetric" data-method="optimal">
+                <span class="option-label">Move metric</span>
+                <div class="segmented compact" id="metricGroup" role="group" aria-label="Optimal move metric">
+                  <button type="button" class="seg-btn active" data-metric="HTM" aria-pressed="true"><strong>HTM</strong><small>Half turns = 1</small></button>
+                  <button type="button" class="seg-btn" data-metric="QTM" aria-pressed="false"><strong>QTM</strong><small>Quarter turns only</small></button>
+                </div>
+              </div>
+
+              <!-- Neutrality -->
+              <div class="option-field" id="optNeutrality" data-method="cfop roux zz petrus">
+                <label class="option-label" for="neutralitySelect">Colour neutrality</label>
+                <select id="neutralitySelect">
+                  <option value="fixed">Fixed (standard U/D frame)</option>
+                  <option value="opposite">Opposite (also try swapped colours)</option>
+                  <option value="full">Full (best of 24 orientations)</option>
+                </select>
+              </div>
+
+              <!-- Last layer plan -->
+              <div class="option-field" id="optLL" data-method="cfop zz petrus">
+                <label class="option-label" for="llPlanSelect">Last-layer plan</label>
+                <select id="llPlanSelect">
+                  <option value="oll_pll">OLL → PLL (standard)</option>
+                  <option value="coll_epll">COLL → EPLL</option>
+                  <option value="ollcp_epll">OLLCP → EPLL</option>
+                  <option value="zbll">ZBLL (direct)</option>
+                  <option value="zbls_zbll">ZBLS → ZBLL</option>
+                  <option value="wv">Winter Variation (WV) → PLL</option>
+                  <option value="vhls">VHLS → COLL → EPLL</option>
+                  <option value="custom">Custom chain…</option>
+                </select>
+              </div>
+              <div class="option-field" id="optOllLooks">
+                <label class="option-label" for="ollLooksSelect">OLL looks</label>
+                <select id="ollLooksSelect">
+                  <option value="1">1-look OLL</option>
+                  <option value="2">2-look: EOLL → OCLL</option>
+                </select>
+              </div>
+              <div class="option-field" id="optPllLooks">
+                <label class="option-label" for="pllLooksSelect">PLL looks</label>
+                <select id="pllLooksSelect">
+                  <option value="1">1-look PLL</option>
+                  <option value="2">2-look: CPLL → EPLL</option>
+                </select>
+              </div>
+
+              <!-- Roux -->
+              <div class="option-field" id="optRouxEolr" data-method="roux">
+                <label class="switch-row" for="rouxEolrToggle">
+                  <span>
+                    <span class="switch-title">EOLR</span>
+                    <span class="switch-hint">Combine EO + UL/UR into one stage instead of split LSE 4a/4b/4c</span>
+                  </span>
+                  <input id="rouxEolrToggle" type="checkbox" class="switch-input" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="option-field" id="optRouxRightBlock" data-method="roux">
+                <label class="switch-row" for="rouxRightBlockToggle">
+                  <span>
+                    <span class="switch-title">Right-hand blocks</span>
+                    <span class="switch-hint">Build the first block on the right side of the cube</span>
+                  </span>
+                  <input id="rouxRightBlockToggle" type="checkbox" class="switch-input" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+
+              <!-- ZZ -->
+              <div class="option-field" id="optZzCross" data-method="zz">
+                <label class="switch-row" for="zzCrossToggle">
+                  <span>
+                    <span class="switch-title">EOCross</span>
+                    <span class="switch-hint">Build a full cross with EO in stage 1 instead of EOLine</span>
+                  </span>
+                  <input id="zzCrossToggle" type="checkbox" class="switch-input" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+
+              <!-- BLD -->
+              <div class="option-field" id="optBld" data-method="bld">
+                <label class="switch-row" for="bldM2Toggle">
+                  <span>
+                    <span class="switch-title">M2 edges + OP corners</span>
+                    <span class="switch-hint">Off = Old Pochmann edges (T-perm / Y-perm) + OP corners</span>
+                  </span>
+                  <input id="bldM2Toggle" type="checkbox" class="switch-input" checked />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+
+              <!-- Custom chain -->
+              <div class="option-field wide" id="optCustomChain">
+                <label class="option-label" for="customChainInput">Custom stage chain</label>
+                <div class="inline-field">
+                  <input id="customChainInput" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. eoll, ocll, cpll, epll" />
+                </div>
+                <div class="chain-presets" aria-label="Custom chain presets">
+                  <button type="button" class="mini-chip" data-chain="eoll, ocll, cpll, epll">2-look LL</button>
+                  <button type="button" class="mini-chip" data-chain="coll, epll">COLL → EPLL</button>
+                  <button type="button" class="mini-chip" data-chain="wv, pll">WV → PLL</button>
+                  <button type="button" class="mini-chip" data-chain="vhls, coll, epll">VHLS → COLL → EPLL</button>
+                  <button type="button" class="mini-chip" data-chain="zbls, zbll">ZBLS → ZBLL</button>
+                </div>
+                <p class="field-help">Tokens: eoll, ocll, oll, cpll, epll, pll, coll, ollcp, zbls, zbll, wv, vhls. Any last-slot token (zbls/wv/vhls) must come first; the chain must end with pll, epll or zbll.</p>
+              </div>
+            </div>
+
+            <div class="options-grid secondary-options">
+              <div class="option-field">
+                <label class="option-label" for="stopAfterSelect">Stop after</label>
+                <select id="stopAfterSelect">
+                  <option value="">Solve full plan</option>
+                </select>
+              </div>
+              <div class="option-field">
+                <label class="option-label" for="singleStageSelect">Single stage only</label>
+                <select id="singleStageSelect">
+                  <option value="">None — run the method plan</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="plan-preview" id="planPreview">
+              <div class="plan-preview-top">
+                <span class="option-label">Resolved plan</span>
+                <span id="planMeta" class="plan-meta">…</span>
+              </div>
+              <div id="planStages" class="plan-stages" aria-live="polite"></div>
+              <p id="planError" class="field-error hidden" role="alert"></p>
+              <p id="planHint" class="field-help hidden"></p>
+            </div>
+
+            <div class="solve-row">
+              <button id="solveBtn" class="btn primary solve-btn" type="button" disabled>
+                <span id="solveBtnLabel">Solve cube</span>
+                <span class="kbd-hint" aria-hidden="true">Ctrl ↵</span>
+              </button>
+              <button id="cancelBtn" class="btn danger hidden" type="button">Cancel solve</button>
+            </div>
+          </div>
+
+          <!-- ============================= LIVE PROGRESS ============================= -->
+          <div class="solver-section progress-section" id="progressSection" aria-labelledby="progressHeading">
+            <div class="section-heading">
+              <h2 id="progressHeading">Live progress</h2>
+              <span id="progressStatus" class="progress-status idle" role="status" aria-live="polite">Idle</span>
+            </div>
+            <div class="progress-head">
+              <div id="progressSpinner" class="spinner hidden" aria-hidden="true"></div>
+              <div class="progress-stage-wrap">
+                <div id="progressStageName" class="progress-stage-name">Ready to solve</div>
+                <div id="progressMessage" class="progress-message">Configure a method and press Solve.</div>
+              </div>
+            </div>
+            <div class="progress-bar-wrap" role="progressbar" id="progressBarWrap" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="progressBar" class="progress-bar"></div>
+            </div>
+            <div class="stat-grid">
+              <div class="stat">
+                <span class="stat-label">Nodes</span>
+                <span id="statNodes" class="stat-value">0</span>
+                <span class="stat-sub">search nodes</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Speed</span>
+                <span id="statSpeed" class="stat-value">—</span>
+                <span class="stat-sub">nodes / second</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Depth / bound</span>
+                <span id="statDepth" class="stat-value">—</span>
+                <span class="stat-sub">current / target</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Tables</span>
+                <span id="statTables" class="stat-value">—</span>
+                <span id="statTablesSub" class="stat-sub">lookup tables</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Elapsed</span>
+                <span id="statElapsed" class="stat-value">0 ms</span>
+                <span class="stat-sub">wall time</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Stage</span>
+                <span id="statStage" class="stat-value">—</span>
+                <span class="stat-sub">current stage</span>
+              </div>
+            </div>
+            <div id="progressStageSteps" class="stage-rail" aria-label="Plan stages"></div>
+          </div>
+
+          <!-- ============================= RESULTS ============================= -->
+          <div class="solver-section results-section" id="resultsSection" aria-labelledby="resultsHeading">
+            <div class="section-heading">
+              <h2 id="resultsHeading">Result</h2>
+              <span id="resultMeta" class="section-sub">No solution yet</span>
+            </div>
+            <div id="resultEmpty" class="result-empty">
+              <div class="result-empty-icon" aria-hidden="true">✓</div>
+              <div>
+                <strong>Your verified solution will appear here.</strong>
+                <p>Every stage is checked against physical cube state before a solution is reported. Stage cards include algorithms, case names, fallbacks and playback.</p>
+              </div>
+            </div>
+            <div id="resultContent" class="hidden"></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>C++20 core compiled to WebAssembly · single-threaded · runs entirely in your browser.</span>
+        <span>
+          MIT license · algorithm tables from
+          <a href="https://github.com/tao-yu/Alg-Trainer" target="_blank" rel="noreferrer">Tao Yu's Alg-Trainer</a>
+          (MIT, verified against this engine) · <a href="https://github.com/micpilar/cube-solver" target="_blank" rel="noreferrer">source</a>
+        </span>
+      </footer>
+    </div>
+    <noscript>This solver needs JavaScript and WebAssembly to run.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

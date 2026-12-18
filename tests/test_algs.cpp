@@ -246,6 +246,35 @@ std::vector<int> localInverse(const std::vector<int>& mv) {
     return out;
 }
 
+int yOrientationTest(int k) {
+    int o = 0;
+    for (int i = 0; i < k; ++i) o = nextOrientation(o, makeToken(16, 1)); // y
+    return o;
+}
+
+std::vector<int> rotateTest(const std::vector<int>& moves, int orientation) {
+    std::vector<int> out;
+    out.reserve(moves.size());
+    for (int t : moves) {
+        if (isRotationToken(t)) {
+            const Cube& v = rotationTransform(orientation);
+            Cube vinv = invertTransform(v);
+            Cube conj = compose(compose(v, tokenMove(t)), vinv);
+            int found = t;
+            for (int k = ROTATION_BASE * 3; k < NUM_MOVE_TOKENS; ++k) {
+                if (tokenMove(k) == conj) {
+                    found = k;
+                    break;
+                }
+            }
+            out.push_back(found);
+        } else {
+            out.push_back(orientationMapToken(orientation, t));
+        }
+    }
+    return simplifyAlg(out);
+}
+
 int testRawSet(const char* setName, const std::function<AlgMatch(const Cube&)>& lookup,
                const std::function<bool(const Cube&)>& goal, int minFound, int maxMiss) {
     int raw = 0, found = 0, miss = 0, bad = 0;
@@ -260,6 +289,20 @@ int testRawSet(const char* setName, const std::function<AlgMatch(const Cube&)>& 
         }
         Cube c = applyMoves(Cube::solved(), localInverse(v));
         AlgMatch m = lookup(c);
+        if (!m.found && std::string(setName) == "WVLS") {
+            // Some imported WVLS alternatives are written in a rotated
+            // last-slot frame; the builder canonicalises them to the FR slot
+            // by conjugating about U.  Check the same canonical states here.
+            for (int k = 1; k < 4 && !m.found; ++k) {
+                auto rv = rotateTest(v, yOrientationTest(k));
+                Cube rc = applyMoves(Cube::solved(), localInverse(rv));
+                AlgMatch rm = lookup(rc);
+                if (!rm.found) continue;
+                if (!goal(applyMoves(rc, rm.moves))) continue;
+                c = rc;
+                m = rm;
+            }
+        }
         if (!m.found) {
             ++miss;
             if (miss <= 6) std::printf("  raw miss %s/%s alg=%s\n", setName, r.caseName, r.alg);
@@ -330,7 +373,7 @@ int main() {
     });
     fails += testRawSet("WVLS", lookupWVLS, [](const Cube& c) {
         return f2lSolved(c) && allCornersOriented(c) && allEdgesOriented(c) && centersSolved(c);
-    }, 87, 1);
+    }, 88, 0);
     fails += testRawSet("ZBLS", lookupZBLS, [](const Cube& c) {
         return f2lSolved(c) && allEdgesOriented(c) && centersSolved(c);
     }, 598, 0);

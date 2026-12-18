@@ -20,6 +20,8 @@ add_library(cube_core STATIC
   src/solvers/algs.cpp
   src/solvers/methods.cpp
   src/solvers/bld.cpp
+  src/solvers/pipeline.cpp
+  src/solvers/report.cpp
   src/generated/algs_data.cpp
   src/generated/zz_f2l_data.cpp
 )
@@ -58,4 +60,33 @@ if(CUBE_BUILD_TESTS)
   target_link_libraries(bld_tests PRIVATE cube_core)
   target_compile_options(bld_tests PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME bld_tests COMMAND bld_tests)
+
+  # Randomized end-to-end soak test; intentionally not registered with CTest.
+  add_executable(soak_tests tests/test_soak.cpp)
+  target_link_libraries(soak_tests PRIVATE cube_core)
+  target_compile_options(soak_tests PRIVATE -Wall -Wextra -Wpedantic)
+
+  add_executable(pipeline_tests tests/test_pipeline.cpp)
+  target_link_libraries(pipeline_tests PRIVATE cube_core)
+  target_compile_options(pipeline_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME pipeline_tests COMMAND pipeline_tests)
+
+  if(CUBE_BUILD_CLI)
+    add_test(NAME cli_tests COMMAND bash ${CMAKE_SOURCE_DIR}/tests/test_cli.sh $<TARGET_FILE:cube-solver>)
+  endif()
+endif()
+
+option(CUBE_BUILD_BENCH "Build the native benchmark helper" ON)
+if(CUBE_BUILD_BENCH)
+  add_executable(bench_native bench/bench_native.cpp)
+  target_link_libraries(bench_native PRIVATE cube_core)
+  target_compile_options(bench_native PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+option(CUBE_BUILD_WASM "Build the WebAssembly module with Emscripten" OFF)
+if(CUBE_BUILD_WASM)
+  add_custom_target(cube_wasm
+    COMMAND ${CMAKE_COMMAND} -E env bash ${CMAKE_SOURCE_DIR}/tools/build_wasm.sh ${CMAKE_SOURCE_DIR}/web/public/wasm
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Building WebAssembly bridge with Emscripten")
 endif()

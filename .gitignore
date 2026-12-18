@@ -1,5 +1,6 @@
 build/
 web/node_modules/
+web/public/wasm/
 web/dist/
 web/.vite/
 .cache/
@@ -10,3 +11,4 @@ web/.vite/
 playwright-report/
 test-results/
 third_party/alg-trainer/raw/
+__pycache__/

@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native build and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: CTest suites
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Randomized soak (2000 states)
+        run: ./build/soak_tests --states 2000
+
+  web:
+    name: WASM build, smoke and browser tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.5
+
+      - name: Build WebAssembly core
+        run: tools/build_wasm.sh
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Typecheck and build web app
+        working-directory: web
+        run: npm run build
+
+      - name: WASM smoke test
+        working-directory: web
+        run: npm run test:wasm
+
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright E2E
+        working-directory: web
+        run: npm run test:e2e

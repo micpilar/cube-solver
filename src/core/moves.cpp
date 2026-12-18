@@ -86,6 +86,7 @@ struct MoveTables {
     // 24 whole-cube orientations. Index 0 = identity.
     std::vector<Cube> orientations;
     // orientMap[o][t] = token equivalent to t when the virtual frame is rotated by o.
+    // Physical moves and whole-cube rotation tokens (x/y/z) are both covered.
     std::array<std::array<int, NUM_MOVE_TOKENS>, 24> orientMap{};
     // rotNext[o][r] = orientation index after also rotating virtually by rotation token (45+r).
     std::array<std::array<int, 9>, 24> rotNext{};
@@ -210,14 +211,28 @@ struct MoveTables {
             for (int t = 0; t < ROTATION_BASE * 3; ++t) {
                 Cube conj = compose(compose(v, moves[t]), vinv);
                 int found = -1;
-                for (int k = 0; k < NUM_MOVE_TOKENS; ++k) {
+                for (int k = 0; k < ROTATION_BASE * 3; ++k) {
                     if (moves[k] == conj) { found = k; break; }
                 }
-                if (found < 0 || isRotationToken(found))
+                if (found < 0)
                     throw std::runtime_error("conjugation did not map to a physical token");
                 // verify that moving the virtual rotation to the end is consistent
                 if (!(compose(v, moves[t]) == compose(moves[found], v)))
                     throw std::runtime_error("orientation conjugation consistency failed");
+                orientMap[o][t] = found;
+            }
+            // Whole-cube rotations conjugate to whole-cube rotations (a 90
+            // degree face-axis rotation maps to another face-axis rotation).
+            for (int t = ROTATION_BASE * 3; t < NUM_MOVE_TOKENS; ++t) {
+                Cube conj = compose(compose(v, moves[t]), vinv);
+                int found = -1;
+                for (int k = ROTATION_BASE * 3; k < NUM_MOVE_TOKENS; ++k) {
+                    if (moves[k] == conj) { found = k; break; }
+                }
+                if (found < 0)
+                    throw std::runtime_error("rotation conjugation did not map to a rotation token");
+                if (!(compose(v, moves[t]) == compose(moves[found], v)))
+                    throw std::runtime_error("rotation orientation conjugation consistency failed");
                 orientMap[o][t] = found;
             }
             for (int r = 0; r < 9; ++r) {
@@ -405,7 +420,7 @@ const Cube& rotationTransform(int orientation) {
 }
 
 int orientationMapToken(int orientation, int t) {
-    if (orientation < 0 || orientation >= numRotations() || t < 0 || t >= ROTATION_BASE * 3)
+    if (orientation < 0 || orientation >= numRotations() || t < 0 || t >= NUM_MOVE_TOKENS)
         throw std::out_of_range("orientationMapToken out of range");
     return tables().orientMap[orientation][t];
 }

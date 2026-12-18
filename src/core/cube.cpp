@@ -169,7 +169,7 @@ bool faceletsFromString(std::string_view s, Facelets& out, std::string* err) {
         if (std::isspace(static_cast<unsigned char>(ch))) continue;
         char u = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         switch (u) {
-            case 'U': case 'R': case 'F': case 'D': case 'L': clean.push_back(u); break;
+            case 'U': case 'R': case 'F': case 'D': case 'L': case 'B': clean.push_back(u); break;
             case 'W': clean.push_back('U'); break; // white
             case 'Y': clean.push_back('D'); break; // yellow
             case 'G': clean.push_back('F'); break; // green

@@ -104,12 +104,18 @@ int edgePosOf(const Cube& c, int piece) {
 
 // BFS distance table for a projection onto a set of corner and edge pieces.
 // The distance is to the state where those pieces are home and oriented.
+// The state space is stored in a direct packed index (position digits times
+// orientation digits) and BFS queue entries keep the unpacked digits in a
+// 32-bit word, so expansion uses only shifts, masks and multiplies.
 class ProjTable {
 public:
     std::vector<int> cp, ep;
     std::vector<int> moves;
     int kc = 0, ke = 0;
-    int cStates = 1, eStates = 1;
+    int cPosSpace = 1, cOriSpace = 1, ePosSpace = 1, eOriSpace = 1, eTotal = 1;
+    int cPosWeight[4] = {1, 1, 1, 1};
+    int cOriWeight[4] = {1, 1, 1, 1};
+    int eWeight[4] = {1, 1, 1, 1};
     std::vector<uint8_t> dist;
 
     ProjTable() = default;
@@ -118,82 +124,63 @@ public:
         build();
     }
 
-    int encode(const int* cpos, const int* cori, const int* epos, const int* eori) const {
-        int cRank = rankPositions(cpos, kc, 8);
-        int oCode = 0;
-        for (int i = kc - 1; i >= 0; --i) oCode = oCode * 3 + cori[i];
-        int cIdx = cRank * pow3(kc) + oCode;
-        int eRank = rankPositions(epos, ke, 12);
-        int m = 0;
-        for (int i = 0; i < ke; ++i) m |= (eori[i] & 1) << i;
-        int eIdx = eRank * (1 << ke) + m;
-        return cIdx * eStates + eIdx;
-    }
-
     int encodeCube(const Cube& c) const {
-        int cpos[8], cori[8], epos[12], eori[12];
+        int pos[4] = {0, 0, 0, 0}, ori[4] = {0, 0, 0, 0};
         for (int i = 0; i < kc; ++i) {
             int p = cornerPosOf(c, cp[i]);
-            cpos[i] = p;
-            cori[i] = p >= 0 ? c.co[p] : 0;
+            if (p < 0) return -1;
+            pos[i] = p;
+            ori[i] = c.co[p];
         }
         for (int i = 0; i < ke; ++i) {
             int p = edgePosOf(c, ep[i]);
-            epos[i] = p;
-            eori[i] = p >= 0 ? c.eo[p] : 0;
+            if (p < 0) return -1;
+            pos[kc + i] = p;
+            ori[kc + i] = c.eo[p];
         }
-        return encode(cpos, cori, epos, eori);
+        return stateIndex(pos, ori);
     }
 
     int get(const Cube& c) const {
         if (dist.empty()) return 255;
-        return dist[encodeCube(c)];
-    }
-
-    int applyIndex(int idx, int tok) const {
-        int eIdx = idx % eStates;
-        int cIdx = idx / eStates;
-        int cRank = cIdx / pow3(kc);
-        int oCode = cIdx % pow3(kc);
-        int eRank = eIdx / (1 << ke);
-        int eMask = eIdx % (1 << ke);
-        int cpos[8], cori[8], epos[12], eori[12];
-        unrankPositions(cRank, kc, 8, cpos);
-        for (int i = 0; i < kc; ++i) {
-            cori[i] = oCode % 3;
-            oCode /= 3;
-        }
-        unrankPositions(eRank, ke, 12, epos);
-        for (int i = 0; i < ke; ++i) eori[i] = (eMask >> i) & 1;
-        const auto& mm = moveMaps();
-        for (int i = 0; i < kc; ++i) {
-            int p = cpos[i];
-            int q = mm.cDest[tok][p];
-            cori[i] = (cori[i] + mm.cAdd[tok][p]) % 3;
-            cpos[i] = q;
-        }
-        for (int i = 0; i < ke; ++i) {
-            int p = epos[i];
-            int q = mm.eDest[tok][p];
-            eori[i] = (eori[i] + mm.eAdd[tok][p]) & 1;
-            epos[i] = q;
-        }
-        return encode(cpos, cori, epos, eori);
+        int idx = encodeCube(c);
+        if (idx < 0 || idx >= static_cast<int>(dist.size())) return 255;
+        return dist[idx];
     }
 
     bool solve(const Cube& start, std::vector<int>& out) const {
         if (dist.empty()) return false;
-        int idx = encodeCube(start);
-        if (idx < 0 || idx >= static_cast<int>(dist.size()) || dist[idx] == 255) return false;
+        int pos[4] = {0, 0, 0, 0}, ori[4] = {0, 0, 0, 0};
+        for (int i = 0; i < kc; ++i) {
+            int p = cornerPosOf(start, cp[i]);
+            if (p < 0) return false;
+            pos[i] = p;
+            ori[i] = start.co[p];
+        }
+        for (int i = 0; i < ke; ++i) {
+            int p = edgePosOf(start, ep[i]);
+            if (p < 0) return false;
+            pos[kc + i] = p;
+            ori[kc + i] = start.eo[p];
+        }
+        int idx = stateIndex(pos, ori);
+        if (dist[idx] == 255) return false;
         out.clear();
+        const auto& mm = moveMaps();
         int guard = 0;
         while (dist[idx] > 0 && ++guard < 64) {
             bool moved = false;
             for (int tok : moves) {
-                int ni = applyIndex(idx, tok);
+                int npos[4] = {0, 0, 0, 0}, nori[4] = {0, 0, 0, 0};
+                stepState(pos, ori, tok, npos, nori, mm);
+                int ni = stateIndex(npos, nori);
                 if (dist[ni] != 255 && dist[ni] + 1 == dist[idx]) {
                     out.push_back(tok);
                     idx = ni;
+                    for (int i = 0; i < kc + ke; ++i) {
+                        pos[i] = npos[i];
+                        ori[i] = nori[i];
+                    }
                     moved = true;
                     break;
                 }
@@ -211,57 +198,181 @@ public:
     }
 
 private:
-    static int pow3(int k) {
-        int v = 1;
-        for (int i = 0; i < k; ++i) v *= 3;
-        return v;
+    int stateIndex(const int* pos, const int* ori) const {
+        int cPart = 0, ePart = 0;
+        if (kc) {
+            int cPos = 0, cOri = 0;
+            for (int i = 0; i < kc; ++i) {
+                cPos += pos[i] * cPosWeight[i];
+                cOri += ori[i] * cOriWeight[i];
+            }
+            cPart = cPos * cOriSpace + cOri;
+        }
+        if (ke) {
+            int ePos = 0, eMask = 0;
+            for (int i = 0; i < ke; ++i) {
+                ePos += pos[kc + i] * eWeight[i];
+                eMask |= (ori[kc + i] & 1) << i;
+            }
+            ePart = ePos * eOriSpace + eMask;
+        }
+        return cPart * eTotal + ePart;
+    }
+
+    void stepState(const int* pos, const int* ori, int tok, int* npos, int* nori,
+                   const MoveMaps& mm) const {
+        for (int i = 0; i < kc; ++i) {
+            int p = pos[i];
+            npos[i] = mm.cDest[tok][p];
+            int o = ori[i] + mm.cAdd[tok][p];
+            if (o >= 3) o -= 3;
+            nori[i] = o;
+        }
+        for (int i = 0; i < ke; ++i) {
+            int p = pos[kc + i];
+            npos[kc + i] = mm.eDest[tok][p];
+            nori[kc + i] = (ori[kc + i] + mm.eAdd[tok][p]) & 1;
+        }
+    }
+
+    // Queue entries store positions in the low 16 bits (4 bits per piece) and
+    // orientations above that (2 bits per corner, 1 bit per edge).
+    uint32_t packCode(const int* pos, const int* ori) const {
+        uint32_t code = 0;
+        for (int i = 0; i < kc; ++i) {
+            code |= static_cast<uint32_t>(pos[i]) << (4 * i);
+            code |= static_cast<uint32_t>(ori[i]) << (16 + 2 * i);
+        }
+        for (int i = 0; i < ke; ++i) {
+            code |= static_cast<uint32_t>(pos[kc + i]) << (4 * (kc + i));
+            code |= static_cast<uint32_t>(ori[kc + i] & 1) << (16 + 2 * kc + i);
+        }
+        return code;
+    }
+
+    void unpackCode(uint32_t code, int* pos, int* ori) const {
+        for (int i = 0; i < kc; ++i) {
+            pos[i] = static_cast<int>((code >> (4 * i)) & 15u);
+            ori[i] = static_cast<int>((code >> (16 + 2 * i)) & 3u);
+        }
+        for (int i = 0; i < ke; ++i) {
+            pos[kc + i] = static_cast<int>((code >> (4 * (kc + i))) & 15u);
+            ori[kc + i] = static_cast<int>((code >> (16 + 2 * kc + i)) & 1u);
+        }
+    }
+
+    static constexpr int ipow(int b, int e) {
+        int r = 1;
+        while (e-- > 0) r *= b;
+        return r;
+    }
+
+    // Fast edge-only BFS with compile-time state layout. Edges dominate table
+    // build time (the 4-edge cross table has ~190k reachable states).
+    template <int KE>
+    void buildEdges() {
+        constexpr int PS = ipow(12, KE);
+        constexpr int OS = 1 << KE;
+        constexpr int TOTAL = PS * OS;
+        constexpr auto W = [] {
+            std::array<int, KE> w{};
+            int v = 1;
+            for (int i = KE - 1; i >= 0; --i) {
+                w[static_cast<size_t>(i)] = v;
+                v *= 12;
+            }
+            return w;
+        }();
+        dist.assign(static_cast<size_t>(TOTAL), 255);
+        int goalPos = 0;
+        uint32_t goalCode = 0;
+        for (int i = 0; i < KE; ++i) {
+            goalPos += ep[static_cast<size_t>(i)] * W[static_cast<size_t>(i)];
+            goalCode |= static_cast<uint32_t>(ep[static_cast<size_t>(i)]) << (4 * i);
+        }
+        dist[static_cast<size_t>(goalPos * OS)] = 0;
+        std::vector<uint32_t> queue;
+        queue.reserve(TOTAL);
+        queue.push_back(goalCode);
+        const auto& mm = moveMaps();
+        for (size_t head = 0; head < queue.size(); ++head) {
+            const uint32_t code = queue[head];
+            const uint32_t posBits = code & 0xFFFFu;
+            const uint32_t oriBits = code >> 16;
+            int p[KE], o[KE];
+            int ePos = 0;
+            int eMask = 0;
+            for (int i = 0; i < KE; ++i) {
+                p[i] = static_cast<int>((posBits >> (4 * i)) & 15u);
+                o[i] = static_cast<int>((oriBits >> i) & 1u);
+                ePos += p[i] * W[static_cast<size_t>(i)];
+                eMask |= o[i] << i;
+            }
+            const uint8_t nd = static_cast<uint8_t>(dist[static_cast<size_t>(ePos * OS + eMask)] + 1);
+            for (int tok : moves) {
+                int nPos = 0, nMask = 0;
+                uint32_t nCode = 0;
+                for (int i = 0; i < KE; ++i) {
+                    const int pi = p[i];
+                    const int q = mm.eDest[tok][pi];
+                    nPos += q * W[static_cast<size_t>(i)];
+                    const int no = (o[i] + mm.eAdd[tok][pi]) & 1;
+                    nMask |= no << i;
+                    nCode |= static_cast<uint32_t>(q) << (4 * i);
+                }
+                const int ni = nPos * OS + nMask;
+                if (dist[static_cast<size_t>(ni)] == 255) {
+                    dist[static_cast<size_t>(ni)] = nd;
+                    queue.push_back(nCode | (static_cast<uint32_t>(nMask) << 16));
+                }
+            }
+        }
     }
 
     void build() {
         kc = static_cast<int>(cp.size());
         ke = static_cast<int>(ep.size());
-        cStates = permCount(8, kc) * pow3(kc);
-        eStates = permCount(12, ke) * (1 << ke);
-        int total = cStates * eStates;
-        dist.assign(total, 255);
-        int cpos[8], cori[8], epos[12], eori[12];
-        for (int i = 0; i < kc; ++i) { cpos[i] = cp[i]; cori[i] = 0; }
-        for (int i = 0; i < ke; ++i) { epos[i] = ep[i]; eori[i] = 0; }
-        int goal = encode(cpos, cori, epos, eori);
+        cPosSpace = 1;
+        for (int i = 0; i < kc; ++i) cPosSpace *= 8;
+        cOriSpace = 1;
+        for (int i = 0; i < kc; ++i) cOriSpace *= 3;
+        ePosSpace = 1;
+        for (int i = 0; i < ke; ++i) ePosSpace *= 12;
+        eOriSpace = 1 << ke;
+        eTotal = ePosSpace * eOriSpace;
+        for (int i = 0, w = 1; i < kc; ++i, w *= 8) cPosWeight[kc - 1 - i] = w;
+        for (int i = 0, w = 1; i < kc; ++i, w *= 3) cOriWeight[kc - 1 - i] = w;
+        for (int i = 0, w = 1; i < ke; ++i, w *= 12) eWeight[ke - 1 - i] = w;
+        if (kc == 0 && ke >= 1 && ke <= 4) {
+            switch (ke) {
+                case 1: buildEdges<1>(); return;
+                case 2: buildEdges<2>(); return;
+                case 3: buildEdges<3>(); return;
+                case 4: buildEdges<4>(); return;
+            }
+        }
+        const int total = cPosSpace * cOriSpace * eTotal;
+        dist.assign(static_cast<size_t>(total), 255);
+        int pos[4] = {0, 0, 0, 0}, ori[4] = {0, 0, 0, 0};
+        for (int i = 0; i < kc; ++i) pos[i] = cp[i];
+        for (int i = 0; i < ke; ++i) pos[kc + i] = ep[i];
+        const int goal = stateIndex(pos, ori);
         dist[goal] = 0;
         std::vector<uint32_t> queue;
-        queue.reserve(total);
-        queue.push_back(static_cast<uint32_t>(goal));
+        queue.reserve(200000);
+        queue.push_back(packCode(pos, ori));
         const auto& mm = moveMaps();
         for (size_t head = 0; head < queue.size(); ++head) {
-            int idx = static_cast<int>(queue[head]);
-            uint8_t nd = static_cast<uint8_t>(dist[idx] + 1);
-            int eIdx = idx % eStates;
-            int cIdx = idx / eStates;
-            int cRank = cIdx / pow3(kc);
-            int oCode = cIdx % pow3(kc);
-            int eRank = eIdx / (1 << ke);
-            int eMask = eIdx % (1 << ke);
-            unrankPositions(cRank, kc, 8, cpos);
-            for (int i = 0; i < kc; ++i) { cori[i] = oCode % 3; oCode /= 3; }
-            unrankPositions(eRank, ke, 12, epos);
-            for (int i = 0; i < ke; ++i) eori[i] = (eMask >> i) & 1;
+            const uint32_t code = queue[head];
+            unpackCode(code, pos, ori);
+            const uint8_t nd = static_cast<uint8_t>(dist[stateIndex(pos, ori)] + 1);
             for (int tok : moves) {
-                int nc[8], no[8], ne[12], neo[12];
-                for (int i = 0; i < kc; ++i) {
-                    int p = cpos[i];
-                    nc[i] = mm.cDest[tok][p];
-                    no[i] = (cori[i] + mm.cAdd[tok][p]) % 3;
-                }
-                for (int i = 0; i < ke; ++i) {
-                    int p = epos[i];
-                    ne[i] = mm.eDest[tok][p];
-                    neo[i] = (eori[i] + mm.eAdd[tok][p]) & 1;
-                }
-                int ni = encode(nc, no, ne, neo);
+                int npos[4] = {0, 0, 0, 0}, nori[4] = {0, 0, 0, 0};
+                stepState(pos, ori, tok, npos, nori, mm);
+                const int ni = stateIndex(npos, nori);
                 if (dist[ni] == 255) {
                     dist[ni] = nd;
-                    queue.push_back(static_cast<uint32_t>(ni));
+                    queue.push_back(packCode(npos, nori));
                 }
             }
         }
@@ -405,11 +516,11 @@ ProjTable& petrus2EdgeTable() {
 
 
 ProjTable& sbCornerTable() {
-    static ProjTable t({4, 7}, {}, tokensForBases({0, 1, 6, 10}));
+    static ProjTable t({4, 7}, {}, tokensForBases({0, 1, 10}));
     return t;
 }
 ProjTable& sbEdgeTable() {
-    static ProjTable t({}, {4, 8, 11}, tokensForBases({0, 1, 6, 10}));
+    static ProjTable t({}, {4, 8, 11}, tokensForBases({0, 1, 10}));
     return t;
 }
 
@@ -663,13 +774,13 @@ public:
                 }
             }
         }
-        distEo = bfs([](int, int eo, int) { return eo == 0; }, false);
-        distUlur = bfs([](int perm, int eo, int) {
+        distEo = bfsFull([](int, int eo, int) { return eo == 0; });
+        distUlur = bfsFull([](int perm, int eo, int) {
             if (eo != 0) return false;
             uint8_t p[6];
             unrankPerm(perm, p);
             return p[0] == 0 && p[2] == 2;
-        }, false);
+        });
     }
 
     static void rankInfo(int rank, uint8_t* p) { unrankPerm(rank, p); }
@@ -767,14 +878,14 @@ public:
 
     bool solve(const Cube& start, int which, std::vector<int>& out) const {
         const auto& dist = which == 2 ? distUlur : (which == 1 ? distEo : distFull);
-        int idx = (which == 0) ? encodeFull(start) : encodeCube(start);
+        int idx = encodeFull(start);
         if (idx < 0 || idx >= static_cast<int>(dist.size()) || dist[idx] == 255) return false;
         out.clear();
         int guard = 0;
         while (dist[idx] > 0 && ++guard < 100) {
             bool moved = false;
             for (int j = 0; j < 6; ++j) {
-                int ni = (which == 0) ? nextFullIndex(idx, j) : nextIndex(idx, j);
+                int ni = nextFullIndex(idx, j);
                 if (dist[ni] != 255 && dist[ni] + 1 == dist[idx]) {
                     int base = (j < 3) ? 0 : 6;
                     int power = (j % 3) + 1;
@@ -870,6 +981,40 @@ private:
             uint8_t nd = static_cast<uint8_t>(dist[idx] + 1);
             for (int j = 0; j < 6; ++j) {
                 int ni = nextIndex(idx, j);
+                if (dist[ni] == 255) {
+                    dist[ni] = nd;
+                    q.push_back(static_cast<uint32_t>(ni));
+                }
+            }
+        }
+        return dist;
+    }
+
+    // Corner-aware BFS: goal states require corners exactly solved (cornerU=0),
+    // so EO and UL/UR stages leave the corners in a clean state for the next
+    // Roux LSE substage.
+    template <class GoalFn>
+    std::vector<uint8_t> bfsFull(GoalFn isGoal) const {
+        std::vector<uint8_t> dist(FULL_TOTAL, 255);
+        std::vector<uint32_t> q;
+        q.reserve(FULL_TOTAL);
+        for (int base = 0; base < TOTAL; ++base) {
+            int cc = base % CENTER_STATES;
+            int rest = base / CENTER_STATES;
+            int eo = rest % EO_STATES;
+            int perm = rest / EO_STATES;
+            if (!isGoal(perm, eo, cc)) continue;
+            int idx = base * 4; // cornerU = 0
+            if (dist[idx] == 255) {
+                dist[idx] = 0;
+                q.push_back(static_cast<uint32_t>(idx));
+            }
+        }
+        for (size_t head = 0; head < q.size(); ++head) {
+            int idx = static_cast<int>(q[head]);
+            uint8_t nd = static_cast<uint8_t>(dist[idx] + 1);
+            for (int j = 0; j < 6; ++j) {
+                int ni = nextFullIndex(idx, j);
                 if (dist[ni] == 255) {
                     dist[ni] = nd;
                     q.push_back(static_cast<uint32_t>(ni));
@@ -1383,7 +1528,7 @@ MethodResult solveSBStage(const Cube& start) {
     std::function<bool(const Cube&)> goal = [](const Cube& c) { return fbSolved(c) && sbSolved(c); };
     ctx.goal = &goal;
     ctx.proj = {&sbCornerTable(), &sbEdgeTable()};
-    ctx.moves = tokensForBases({0, 1, 6, 10});
+    ctx.moves = tokensForBases({0, 1, 10});
     ctx.nodeLimit = 4000000;
     ctx.maxDepth = 24;
     if (!runIda(ctx, start)) {
@@ -1399,7 +1544,7 @@ MethodResult solveSBStage(const Cube& start) {
     }
     res.ok = true;
     res.nodes = ctx.nodes;
-    res.note = "<U,R,M,r> projected search";
+    res.note = "<U,R,r> projected search";
     return res;
 }
 
@@ -1427,11 +1572,13 @@ MethodResult solveCMLLStage(const Cube& start) {
 
 bool lseStageGoal(const Cube& c, const std::string& variant) {
     if (variant == "eo") {
+        if (!allCornersSolved(c)) return false;
         for (int pos : {0, 1, 2, 3, 5, 7})
             if (c.eo[pos] != 0) return false;
         return true;
     }
     if (variant == "ulur") {
+        if (!allCornersSolved(c)) return false;
         for (int pos : {0, 1, 2, 3, 5, 7})
             if (c.eo[pos] != 0) return false;
         // UR piece 0 at UR position 0, UL piece 2 at UL position 2.

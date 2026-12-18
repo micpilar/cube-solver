@@ -170,20 +170,31 @@ struct CandidateSpec {
     int slot = -1; // >=0: slot-specific F2L key
 };
 
-bool addCandidate(Table& t, const CandidateSpec& spec, const std::string& caseName,
-                  const std::vector<int>& moves, const std::string& algText) {
+bool candidateKey(const CandidateSpec& spec, const std::vector<int>& moves, Key& keyOut) {
     if (moves.empty()) return false;
     Cube c = inverseState(moves);
     if (!spec.pre(c)) return false;
     if (spec.requireCenters && !centersSolved(c)) return false;
     Cube after = applyMoves(c, moves);
     if (!spec.goal(after)) return false;
-    Key k = spec.key(c);
-    auto it = t.map.find(k);
+    keyOut = spec.key(c);
+    return true;
+}
+
+bool addCandidateKey(Table& t, const std::string& caseName, const std::vector<int>& moves,
+                     const std::string& algText, Key key) {
+    auto it = t.map.find(key);
     if (it != t.map.end() && it->second.moves.size() <= moves.size()) return false;
-    t.map[k] = Entry{moves, caseName, algText};
+    t.map[key] = Entry{moves, caseName, algText};
     ++t.accepted;
     return true;
+}
+
+bool addCandidate(Table& t, const CandidateSpec& spec, const std::string& caseName,
+                  const std::vector<int>& moves, const std::string& algText) {
+    Key key = 0;
+    if (!candidateKey(spec, moves, key)) return false;
+    return addCandidateKey(t, caseName, moves, algText, key);
 }
 
 // Shortest sequence of x/y/z rotation tokens reaching each of the 24
@@ -614,11 +625,38 @@ int yOrientation(int k) {
 }
 
 std::vector<int> rotateAlg(const std::vector<int>& moves, int orientation) {
+    // Conjugate rotation tokens as well so that a trailing corrective regrip
+    // (for algorithms containing wide/slice moves) survives the rotation and
+    // keeps the centre frame solved.
+    static const auto rotMap = [] {
+        std::array<std::array<int, 9>, 24> m{};
+        for (int o = 0; o < numRotations(); ++o) {
+            const Cube& v = rotationTransform(o);
+            Cube vinv = invertTransform(v);
+            for (int r = 0; r < 9; ++r) {
+                int t = ROTATION_BASE * 3 + r;
+                Cube conj = compose(compose(v, tokenMove(t)), vinv);
+                int found = t;
+                for (int k = ROTATION_BASE * 3; k < NUM_MOVE_TOKENS; ++k) {
+                    if (tokenMove(k) == conj) {
+                        found = k;
+                        break;
+                    }
+                }
+                m[static_cast<size_t>(o)][static_cast<size_t>(r)] = found;
+            }
+        }
+        return m;
+    }();
     std::vector<int> out;
     out.reserve(moves.size());
     for (int t : moves) {
-        if (isRotationToken(t)) continue;
-        out.push_back(orientationMapToken(orientation, t));
+        if (isRotationToken(t)) {
+            out.push_back(rotMap[static_cast<size_t>(orientation)]
+                                [static_cast<size_t>(t - ROTATION_BASE * 3)]);
+        } else {
+            out.push_back(orientationMapToken(orientation, t));
+        }
     }
     return simplifyAlg(out);
 }
@@ -685,7 +723,21 @@ void buildWvls(Table& t) {
                                return isF2L(c) && topCornersOriented(c) && areEdgesOriented(c) &&
                                       centersSolved(c);
                            }};
-        addCandidate(t, spec, r.caseName, moves, r.alg);
+        Key key = 0;
+        if (candidateKey(spec, moves, key)) {
+            addCandidateKey(t, r.caseName, moves, r.alg, key);
+            continue;
+        }
+        // One imported alternative (in the FL group) is written for the
+        // mirrored last-slot frame.  Rotate the whole algorithm about U to
+        // bring its slot to the canonical front-right frame, verify it as an
+        // FR-slot Winter Variation case, and keep it under that case's key.
+        for (int k = 1; k < 4; ++k) {
+            auto rotated = rotateAlg(moves, yOrientation(k));
+            if (!candidateKey(spec, rotated, key)) continue;
+            addCandidateKey(t, r.caseName, rotated, r.alg, key);
+            break;
+        }
     }
     t.built = true;
 }

@@ -63,6 +63,11 @@ struct KociembaTables {
 
 std::shared_ptr<KociembaTables> kociembaTables();
 
+// Binary cache for the four Kociemba distance tables (versioned + checksummed).
+// Loading a valid cache makes kociembaTables() ready immediately.
+bool loadKociembaCache(const std::string& path, std::string* err = nullptr);
+bool saveKociembaCache(const std::string& path, std::string* err = nullptr);
+
 class KociembaSession {
 public:
     KociembaSession();

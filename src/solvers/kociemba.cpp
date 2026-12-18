@@ -295,6 +295,140 @@ uint64_t KociembaTables::stepBuild(uint64_t workBudget) {
     return work;
 }
 
+// ---------------------------------------------------------------------------
+// Binary distance-table cache
+
+namespace {
+
+constexpr char CACHE_MAGIC[8] = {'C', 'B', 'K', 'C', 'A', 'C', 'H', '1'};
+constexpr uint32_t CACHE_VERSION = 1;
+
+uint64_t fnv1a(const uint8_t* data, size_t n, uint64_t h = 1469598103934665603ull) {
+    for (size_t i = 0; i < n; ++i) {
+        h ^= data[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+bool fillLoadedTable(DistanceTable& t, uint32_t states, std::vector<uint8_t>&& dist) {
+    t.numStates = states;
+    t.dist = std::move(dist);
+    uint32_t visited = 0;
+    for (uint8_t d : t.dist)
+        if (d != DistanceTable::UNREACHED) ++visited;
+    t.visited = visited;
+    t.started = true;
+    t.done = true;
+    t.depth = 0;
+    t.cursor = 0;
+    t.frontier.clear();
+    t.next.clear();
+    return true;
+}
+
+} // namespace
+
+bool loadKociembaCache(const std::string& path, std::string* err) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) {
+        if (err) *err = "cache file not found";
+        return false;
+    }
+    char magic[8];
+    uint32_t version = 0;
+    uint64_t checksum = 0;
+    bool ok = std::fread(magic, 1, 8, f) == 8 && std::fread(&version, 4, 1, f) == 1 &&
+              std::fread(&checksum, 8, 1, f) == 1;
+    if (!ok || std::memcmp(magic, CACHE_MAGIC, 8) != 0 || version != CACHE_VERSION) {
+        std::fclose(f);
+        if (err) *err = "invalid Kociemba cache header";
+        return false;
+    }
+    auto tables = kociembaTables();
+    tables->ensureCoords();
+    const uint32_t expected[4] = {2187u * 495u, 2048u * 495u, 40320u * 24u, 40320u * 24u};
+    std::vector<std::vector<uint8_t>> data(4);
+    uint64_t h = 1469598103934665603ull;
+    for (int i = 0; i < 4; ++i) {
+        uint32_t states = 0;
+        if (std::fread(&states, 4, 1, f) != 1 || states != expected[i]) {
+            std::fclose(f);
+            if (err) *err = "invalid Kociemba cache table size";
+            return false;
+        }
+        data[i].resize(states);
+        if (std::fread(data[i].data(), 1, states, f) != states) {
+            std::fclose(f);
+            if (err) *err = "truncated Kociemba cache";
+            return false;
+        }
+        uint8_t lenBytes[4] = {static_cast<uint8_t>(states), static_cast<uint8_t>(states >> 8),
+                               static_cast<uint8_t>(states >> 16), static_cast<uint8_t>(states >> 24)};
+        h = fnv1a(lenBytes, 4, h);
+        h = fnv1a(data[i].data(), data[i].size(), h);
+    }
+    std::fclose(f);
+    if (h != checksum) {
+        if (err) *err = "Kociemba cache checksum mismatch";
+        return false;
+    }
+    fillLoadedTable(tables->tsTable, expected[0], std::move(data[0]));
+    fillLoadedTable(tables->fsTable, expected[1], std::move(data[1]));
+    fillLoadedTable(tables->cpSpTable, expected[2], std::move(data[2]));
+    fillLoadedTable(tables->epSpTable, expected[3], std::move(data[3]));
+    tables->buildPhase = 4;
+    tables->tablesReady = true;
+    return true;
+}
+
+bool saveKociembaCache(const std::string& path, std::string* err) {
+    auto tables = kociembaTables();
+    if (!tables->tablesReady) {
+        if (err) *err = "tables are not ready";
+        return false;
+    }
+    const DistanceTable* ts[4] = {&tables->tsTable, &tables->fsTable, &tables->cpSpTable,
+                                  &tables->epSpTable};
+    const uint64_t checksum = [&]() {
+        uint64_t h = 1469598103934665603ull;
+        for (const DistanceTable* t : ts) {
+            uint32_t states = t->numStates;
+            uint8_t lenBytes[4] = {static_cast<uint8_t>(states), static_cast<uint8_t>(states >> 8),
+                                   static_cast<uint8_t>(states >> 16),
+                                   static_cast<uint8_t>(states >> 24)};
+            h = fnv1a(lenBytes, 4, h);
+            h = fnv1a(t->dist.data(), t->dist.size(), h);
+        }
+        return h;
+    }();
+    std::string tmp = path + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) {
+        if (err) *err = "cannot write cache file";
+        return false;
+    }
+    bool ok = std::fwrite(CACHE_MAGIC, 1, 8, f) == 8 && std::fwrite(&CACHE_VERSION, 4, 1, f) == 1 &&
+              std::fwrite(&checksum, 8, 1, f) == 1;
+    for (const DistanceTable* t : ts) {
+        uint32_t states = t->numStates;
+        ok = ok && std::fwrite(&states, 4, 1, f) == 1 && t->dist.size() == states &&
+             std::fwrite(t->dist.data(), 1, states, f) == states;
+    }
+    if (std::fclose(f) != 0) ok = false;
+    if (!ok) {
+        std::remove(tmp.c_str());
+        if (err) *err = "failed writing Kociemba cache";
+        return false;
+    }
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        if (err) *err = "failed installing Kociemba cache";
+        return false;
+    }
+    return true;
+}
+
 int KociembaTables::h1(uint16_t twist, uint16_t flip, uint16_t slice) const {
     size_t idx = static_cast<size_t>(slice);
     uint8_t d1 = tsTable.dist[static_cast<size_t>(twist) * 495 + idx];
