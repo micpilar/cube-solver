@@ -14,7 +14,7 @@ if [ ! -x "$EMXX" ]; then
 fi
 mkdir -p "$OUT"
 
-EXPORTS='["_malloc","_free","_cs_version","_cs_describe_methods_json","_cs_last_error","_cs_plan_json","_cs_parse_scramble","_cs_parse_facelets","_cs_start","_cs_step","_cs_cancel","_cs_free","_cs_progress_json","_cs_result_json"]'
+EXPORTS='["_malloc","_free","_cs_version","_cs_describe_methods_json","_cs_puzzles_json","_cs_last_error","_cs_plan_json","_cs_parse_scramble","_cs_parse_puzzle_scramble","_cs_random_scramble","_cs_parse_facelets","_cs_start","_cs_step","_cs_cancel","_cs_free","_cs_progress_json","_cs_result_json"]'
 RUNTIME='["UTF8ToString","stringToUTF8","lengthBytesUTF8","HEAPU8"]'
 
 "$EMXX" -O3 -flto -std=c++20 -I"$ROOT/include" \
@@ -26,6 +26,10 @@ RUNTIME='["UTF8ToString","stringToUTF8","lengthBytesUTF8","HEAPU8"]'
   "$ROOT/src/solvers/bld.cpp" \
   "$ROOT/src/solvers/pipeline.cpp" \
   "$ROOT/src/solvers/report.cpp" \
+  "$ROOT/src/solvers/puzzle_session.cpp" \
+  "$ROOT/src/core/puzzle_registry.cpp" \
+  "$ROOT/src/sq1/sq1.cpp" \
+  "$ROOT/src/sq1/sq1_solver.cpp" \
   "$ROOT/src/generated/algs_data.cpp" \
   "$ROOT/src/generated/zz_f2l_data.cpp" \
   "$ROOT/src/wasm/bridge.cpp" \

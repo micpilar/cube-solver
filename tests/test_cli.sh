@@ -327,4 +327,334 @@ pass "exit 2 missing input"
 run_expect 2 "$BIN" bogus-command
 pass "exit 2 unknown command"
 
+
+# --- multi-puzzle registry / CLI ---
+SQ1_SCRAMBLE="(-2,-1)/(3,0)/(-4,-3)/"
+SQ1_STATE="22566799adde00bbc1ff83440"
+SQ1_SOLVED="001223445667899abbcddeff1"
+
+run_expect 0 "$BIN" puzzles --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+ps = {p['id']: p for p in d['puzzles']}
+assert set(ps) == {'3x3','2x2','4x4','nxn','sq1','skewb','clock','megaminx','pyraminx','fto'}, sorted(ps)
+assert ps['3x3']['status'] == 'implemented' and ps['sq1']['status'] == 'implemented'
+assert all(ps[k]['status'] == 'planned' and not ps[k]['implemented'] for k in ps if k not in ('3x3','sq1'))
+assert ps['nxn']['arbitrarySize'] is True
+assert ps['sq1']['renderer'] == 'sq1'
+sq1m = {m['id']: m for m in ps['sq1']['methods']}
+assert set(sq1m) == {'vandenbergh','lin'}
+assert sq1m['lin']['beta'] is False and sq1m['vandenbergh']['beta'] is False
+assert sq1m['vandenbergh']['implemented'] and sq1m['lin']['implemented']
+assert [s['id'] for s in sq1m['vandenbergh']['stages']] == ['cubeshape','co','eo','cp','ep']
+assert [s['id'] for s in sq1m['lin']['stages']] == ['cubeshape','obl','pbl']
+assert ps['4x4']['methods'][1]['beta'] is True
+PY
+pass "puzzles --json registry metadata"
+
+run_expect 0 "$BIN" puzzles
+grep -q 'sq1 — Square-1 \[implemented\]' "$TMP/last.out" || fail "puzzles human missing implemented sq1"
+grep -q 'lin — Lin' "$TMP/last.out" || fail "puzzles human missing Lin"
+! grep -q 'lin (beta)' "$TMP/last.out" || fail "puzzles human still labels Lin beta"
+grep -q 'yau (beta) \[planned\]' "$TMP/last.out" || fail "puzzles human missing planned beta label"
+grep -q 'nxn — NxNxN \[planned\]' "$TMP/last.out" || fail "puzzles human missing planned nxn"
+pass "puzzles human output"
+
+run_expect 0 "$BIN" methods --puzzle sq1 --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['puzzle'] == 'sq1' and d['implemented'] is True, d
+assert d['renderer'] == 'sq1' and '25-char' in d['stateFormat']
+ms = {m['id']: m for m in d['methods']}
+assert ms['lin']['beta'] is False and ms['vandenbergh']['beta'] is False
+assert ms['vandenbergh']['implemented'] and ms['lin']['implemented']
+assert [s['id'] for s in ms['vandenbergh']['stages']] == ['cubeshape','co','eo','cp','ep']
+assert [s['id'] for s in ms['lin']['stages']] == ['cubeshape','obl','pbl']
+assert ms['vandenbergh']['stopAfter'] == ['cubeshape','co','eo','cp','ep']
+PY
+pass "methods --puzzle sq1 --json"
+
+run_expect 0 "$BIN" methods --puzzle sq1
+grep -q 'lin — Lin' "$TMP/last.out" || fail "human methods missing Lin"
+! grep -q '(beta)' "$TMP/last.out" || fail "human methods still labels an implemented Square-1 method beta"
+grep -q 'Vandenbergh' "$TMP/last.out" || fail "human methods missing Vandenbergh"
+pass "methods --puzzle sq1 human output"
+
+run_expect 0 "$BIN" methods --puzzle 999x999 --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['puzzle'] == 'nxn' and d['implemented'] is False, d
+assert d['status'] == 'planned' and d['renderer'] == 'cubeNd'
+ms = {m['id']: m for m in d['methods']}
+assert ms['yau']['beta'] is True and ms['reduction']['beta'] is False
+PY
+pass "methods --puzzle arbitrary NxN --json"
+
+run_expect 0 "$BIN" validate --puzzle sq1 "$SQ1_SCRAMBLE" --json
+python3 - "$TMP/last.out" "$SQ1_STATE" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['valid'] is True and d['puzzle'] == 'sq1', d
+assert d['state'] == sys.argv[2], d
+PY
+pass "Square-1 validate scramble"
+
+run_expect 0 "$BIN" validate --puzzle sq1 --state "$SQ1_STATE" --json
+python3 - "$TMP/last.out" "$SQ1_STATE" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['valid'] is True and d['state'] == sys.argv[2], d
+PY
+pass "Square-1 validate canonical state"
+
+run_expect 0 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle=sq1 --json --progress none
+cp "$TMP/last.out" "$TMP/sq1_vdb.json"
+check_result "$TMP/sq1_vdb.json" vandenbergh true stage_seq=cubeshape,co,eo,cp,ep
+python3 - "$TMP/sq1_vdb.json" "$SQ1_STATE" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['puzzle'] == 'sq1' and d['beta'] is False and d['verified'] is True, d
+assert d['solved'] is True and d['complete'] is True and d['exitCode'] == 0
+assert d['inputState'] == sys.argv[2], d.get('inputState')
+assert d['plan'] == ['cubeshape','co','eo','cp','ep']
+assert d['htm'] == d['qtm'] == d['moveCount']
+for s in d['stages']:
+    assert s['id'] in d['plan'] and s['moveCount'] == len(s['moves'])
+PY
+pass "Square-1 solve Vandenbergh JSON"
+
+run_expect 0 "$BIN" solve --puzzle sq1 --state "$SQ1_STATE" --json --progress none
+cp "$TMP/last.out" "$TMP/sq1_state.json"
+check_result "$TMP/sq1_state.json" vandenbergh true
+python3 - "$TMP/sq1_state.json" "$TMP/sq1_vdb.json" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1])); b = json.load(open(sys.argv[2]))
+assert a['inputState'] == b['inputState'] and a['solution'] == b['solution'], (a, b)
+PY
+pass "Square-1 --state solve matches scramble solve"
+
+run_expect 0 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --method lin --json --progress none
+cp "$TMP/last.out" "$TMP/sq1_lin.json"
+check_result "$TMP/sq1_lin.json" lin true stage_seq=cubeshape,obl,pbl
+python3 - "$TMP/sq1_lin.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['puzzle'] == 'sq1' and d['method'] == 'lin' and d['methodName'] == 'Lin'
+assert d['beta'] is False and d['solved'] is True and d['complete'] is True, d
+assert d['plan'] == ['cubeshape','obl','pbl'], d['plan']
+PY
+pass "Square-1 solve Lin JSON"
+
+run_expect 0 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --method lin --progress none
+grep -q 'Method: Lin$' "$TMP/last.out" || fail "Lin human output missing method line"
+! grep -q '(beta)' "$TMP/last.out" || fail "Lin human output still beta-labelled"
+grep -q 'Status: VERIFIED (full Square-1 solved)' "$TMP/last.out" || fail "Square-1 human status"
+pass "Square-1 human output has no beta label"
+
+run_expect 0 "$BIN" solve --puzzle sq1 --state "$SQ1_SOLVED" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['verified'] is True and d['solved'] is True and d['complete'] is True, d
+assert d['solution'] == '' and d['htm'] == 0 and d['qtm'] == 0 and d['moveCount'] == 0, d
+PY
+pass "Square-1 solved state zero moves"
+
+run_expect 0 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --stop-after cubeshape --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['verified'] is True and d['stopAfter'] == 'cubeshape', d
+assert d['complete'] is False and d['solved'] is False, d
+assert d['plan'] == ['cubeshape'] and [s['id'] for s in d['stages']] == ['cubeshape'], d
+PY
+pass "Square-1 stop-after cubeshape JSON"
+
+run_expect 0 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --single-stage cubeshape --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['verified'] is True and d['singleStage'] == 'cubeshape', d
+assert d['complete'] is False and d['stopAfter'] == '', d
+assert d['plan'] == ['cubeshape'] and len(d['stages']) == 1, d
+PY
+pass "Square-1 single-stage cubeshape JSON"
+
+run_expect 0 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --metric qtm --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['verified'] is True and d['htm'] == d['qtm'], d
+PY
+pass "Square-1 metric option accepted"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --single-stage co --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'precondition failed' in d['error'], d
+PY
+pass "Square-1 exit 2 precondition failure JSON"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --single-stage co --stop-after cp --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'cannot be combined' in d['error'], d
+PY
+pass "Square-1 exit 2 conflicting stop/single-stage"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --stop-after nope --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'unknown stop-after' in d['error'], d
+PY
+pass "Square-1 exit 2 unknown stop-after"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --single-stage nope --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'unknown single stage' in d['error'], d
+PY
+pass "Square-1 exit 2 unknown single-stage"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --method nope --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'unknown method' in d['error'], d
+PY
+pass "Square-1 exit 2 unknown method"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --method cfop --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'for Square-1' in d['error'], d
+PY
+pass "Square-1 rejects 3x3 method"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --neutrality full --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'only supported for the 3x3x3' in d['error'], d
+PY
+pass "Square-1 rejects 3x3-only options"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --facelets "$FACELETS" --json --progress none
+grep -q 'facelets is only supported for the 3x3x3' "$TMP/last.out" || fail "facelets rejection message"
+pass "Square-1 rejects --facelets"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --metric bogus --progress none
+pass "Square-1 rejects unknown metric"
+
+run_expect 2 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --state "$SQ1_STATE" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'cannot combine' in d['error'], d
+PY
+pass "Square-1 rejects conflicting inputs"
+
+run_expect 3 "$BIN" validate --puzzle sq1 --state "(1,0)" --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['valid'] is False and 'canonical' in d['error'], d
+PY
+pass "Square-1 non-canonical --state exit 3"
+
+run_expect 3 "$BIN" validate --puzzle sq1 --state "001223445667899abbcddeff" --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['valid'] is False and d.get('error'), d
+PY
+pass "Square-1 malformed state exit 3"
+
+run_expect 3 "$BIN" solve --puzzle sq1 "R U" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 3 and d.get('error'), d
+PY
+pass "Square-1 invalid scramble exit 3"
+
+run_expect 3 "$BIN" solve --puzzle sq1 "(2,0)/" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 3 and 'slash' in d['error'], d
+PY
+pass "Square-1 illegal slash exit 3"
+
+run_expect 4 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --node-limit 1 --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 4 and 'node limit' in d['error'], d
+PY
+pass "Square-1 exit 4 node limit JSON"
+
+run_expect 0 "$BIN" solve "$SQ1_SCRAMBLE" --puzzle sq1 --jsonl --cache-dir "$CACHE"
+python3 - "$TMP/last.out" "$TMP/last.err" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['puzzle'] == 'sq1' and d['solved'] is True
+lines = [json.loads(l) for l in open(sys.argv[2]) if l.strip()]
+assert lines, 'missing Square-1 jsonl progress'
+assert all(e.get('type') == 'progress' for e in lines), lines[0]
+assert any(e.get('kind') == 'stage' and e.get('phase') == 'done' for e in lines)
+assert any(e.get('kind') == 'done' and e.get('done') for e in lines)
+PY
+pass "Square-1 jsonl progress"
+
+run_expect 2 "$BIN" solve --puzzle 2x2 "R U" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'not implemented yet' in d['error'], d
+PY
+pass "planned puzzle exits 2"
+
+run_expect 2 "$BIN" solve --puzzle 100000x100000 --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'not implemented yet' in d['error'], d
+assert 'size' not in d['error'].lower() and 'limit' not in d['error'].lower(), d
+PY
+pass "arbitrary NxN size not rejected for cap"
+
+run_expect 2 "$BIN" solve --puzzle nxn --size 1 "R U" --json --progress none
+grep -q 'at least 2' "$TMP/last.out" || fail "NxN size minimum message"
+pass "NxN size < 2 rejected"
+
+run_expect 2 "$BIN" solve --puzzle 3x3 --size 4 "R U" --json --progress none
+grep -q 'conflicts' "$TMP/last.out" || fail "3x3 conflicting size message"
+pass "3x3 conflicting size rejected"
+
+run_expect 2 "$BIN" solve --puzzle sq1 --size 3 "$SQ1_SCRAMBLE" --json --progress none
+grep -q 'does not take --size' "$TMP/last.out" || fail "sq1 size rejection message"
+pass "Square-1 rejects --size"
+
+run_expect 0 "$BIN" solve --state "$FACELETS" --json --progress none --cache-dir "$CACHE"
+cp "$TMP/last.out" "$TMP/cube3_state.json"
+check_result "$TMP/cube3_state.json" cfop true
+pass "3x3 --state canonical solve JSON"
+
+run_expect 3 "$BIN" validate --state "R U" --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['valid'] is False and 'canonical' in d['error'], d
+PY
+pass "3x3 non-canonical --state exit 3"
+
 echo "CLI tests passed ($PASS checks)."

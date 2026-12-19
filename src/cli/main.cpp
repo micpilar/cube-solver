@@ -1,5 +1,6 @@
 #include "cube/pipeline.hpp"
 #include "cube/report.hpp"
+#include "cube/puzzle.hpp"
 #include "cube/algs.hpp"
 #include "cube/kociemba.hpp"
 #include "cube/methods.hpp"
@@ -269,17 +270,24 @@ void printHumanResult(const Cube& input, const SolveSession& session, const Plan
 
 void printUsage() {
     std::printf(
-        "cube-solver %s - fast 3x3x3 cube solver (Optimal, CFOP, Roux, ZZ, Petrus, BLD)\n"
+        "cube-solver %s - multi-puzzle speedcube solver (3x3x3 and Square-1 implemented)\n"
         "\n"
         "Usage:\n"
-        "  cube-solver solve [SCRAMBLE | --scramble ALG | --facelets 54-CHARS | -] [options]\n"
-        "  cube-solver methods [--json]\n"
-        "  cube-solver validate [SCRAMBLE | --facelets 54-CHARS | -] [--json]\n"
+        "  cube-solver solve [SCRAMBLE | --scramble ALG | --state STATE | --facelets 54-CHARS | -] [options]\n"
+        "  cube-solver methods [--json] [--puzzle NAME] [--size N]\n"
+        "  cube-solver puzzles [--json]\n"
+        "  cube-solver validate [INPUT | --state STATE | --facelets 54-CHARS | -] [--puzzle NAME] [--size N] [--json]\n"
         "  cube-solver tables [status|build|clear] [--cache-dir DIR] [--json]\n"
         "  cube-solver version\n"
         "  cube-solver help\n"
         "\n"
-        "Method options (solve):\n"
+        "Puzzle selection:\n"
+        "      --puzzle NAME          puzzle id or alias (default 3x3); implemented: 3x3, sq1\n"
+        "                             planned: 2x2, 4x4, nxn, skewb, clock, megaminx, pyraminx, fto\n"
+        "      --size N               NxN size (N >= 2, arbitrary); required for nxn\n"
+        "      --state STATE          canonical state (3x3: 54 facelets; Square-1: 25-char slot state)\n"
+        "\n"
+        "3x3x3 method options (solve):\n"
         "  -m, --method NAME          optimal | cfop | roux | zz | petrus | bld (default cfop)\n"
         "      --stop-after STAGE     stop after a plan stage (cross, f2l, oll, pll, cmll, lse, ...)\n"
         "      --single-stage STAGE   solve only one stage after validating its preconditions\n"
@@ -296,13 +304,22 @@ void printUsage() {
         "      --optimal-mode MODE    fast | optimal (proven optimal; default fast)\n"
         "      --mode MODE            alias for --optimal-mode\n"
         "      --bld-edges EDGES      m2 | op (default m2; corners always Old Pochmann)\n"
+        "\n"
+        "Square-1 method options (solve):\n"
+        "  -m, --method NAME          vandenbergh | lin (default vandenbergh)\n"
+        "      --stop-after STAGE     cubeshape | co | eo | cp | ep (lin: cubeshape | obl | pbl)\n"
+        "      --single-stage STAGE   solve only one stage after validating its preconditions\n"
+        "      --metric METRIC        htm | qtm (Square-1 currently counts each twist or / as 1 move)\n"
+        "\n"
+        "Common solve options:\n"
         "      --time-limit-ms N      abort after N ms (0 = unlimited)\n"
         "      --node-limit N         abort after N search nodes (0 = unlimited)\n"
         "      --threads N            accepted for compatibility (current build is single-threaded)\n"
         "\n"
         "Input/output options:\n"
-        "      --scramble ALG         scramble in WCA notation (or pass it positionally)\n"
-        "      --facelets STR         54 facelets in URFDLB order (also accepts W/Y/G/O colour letters)\n"
+        "      --scramble ALG         scramble in the puzzle's WCA notation (or pass positionally)\n"
+        "      --facelets STR         54 facelets in URFDLB order (3x3 only; accepts W/Y/G/O colours)\n"
+        "      --state STR            canonical state for the selected puzzle\n"
         "      --json                 print one JSON result object on stdout\n"
         "      --jsonl                stream JSON progress events on stderr and JSON result on stdout\n"
         "      --progress MODE        auto | tty | jsonl | none (default auto)\n"
@@ -310,12 +327,23 @@ void printUsage() {
         "      --no-cache             do not read or write the table cache\n"
         "      --no-progress          disable live progress output\n"
         "\n"
-        "Exit codes: 0 success, 2 usage error, 3 invalid input/cube, 4 solve failure/cancel/limit.\n",
+        "Beta methods are labelled (beta) in human output and flagged \"beta\":true in JSON.\n"
+        "Exit codes: 0 success, 2 usage/config/precondition, 3 invalid input/state, 4 solve failure/cancel/limit.\n",
         CLI_VERSION);
 }
 
 struct SolveArgs {
     PlanConfig cfg;
+    PuzzleRunConfig generic;
+    std::string puzzle = "3x3";
+    bool havePuzzle = false;
+    std::string sizeRaw;
+    bool haveSize = false;
+    std::string state;
+    bool haveState = false;
+    std::string methodRaw;
+    std::string metricRaw;
+    std::vector<std::string> cubeOnlyOptions;
     bool haveMethod = false;
     bool haveNeutrality = false;
     bool haveMetric = false;
@@ -367,12 +395,42 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
         return true;
     };
     std::string val;
+    if (arg.rfind("--puzzle=", 0) == 0) {
+        a.puzzle = arg.substr(9);
+        a.havePuzzle = true;
+        return true;
+    }
+    if (arg.rfind("--size=", 0) == 0) {
+        a.sizeRaw = arg.substr(7);
+        a.haveSize = true;
+        return true;
+    }
+    if (arg.rfind("--state=", 0) == 0) {
+        a.state = arg.substr(8);
+        a.haveState = true;
+        return true;
+    }
+    if (arg == "--puzzle") {
+        if (!nextValue(arg, val)) return false;
+        a.puzzle = val;
+        a.havePuzzle = true;
+        return true;
+    }
+    if (arg == "--size") {
+        if (!nextValue(arg, val)) return false;
+        a.sizeRaw = val;
+        a.haveSize = true;
+        return true;
+    }
+    if (arg == "--state") {
+        if (!nextValue(arg, val)) return false;
+        a.state = val;
+        a.haveState = true;
+        return true;
+    }
     if (arg == "-m" || arg == "--method") {
         if (!nextValue(arg, val)) return false;
-        if (!parseMethodName(val, a.cfg.method)) {
-            err = "unknown method '" + val + "'";
-            return false;
-        }
+        a.methodRaw = val;
         a.haveMethod = true;
         return true;
     }
@@ -394,6 +452,7 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
             return false;
         }
         a.haveNeutrality = true;
+        a.cubeOnlyOptions.push_back("--neutrality");
         return true;
     }
     if (arg == "--search-depth" || arg == "--multi-solution" || arg == "--solutions") {
@@ -402,11 +461,13 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
             err = "unknown search depth '" + val + "' (use off, normal or extended)";
             return false;
         }
+        a.cubeOnlyOptions.push_back("--search-depth");
         return true;
     }
     if (arg == "--ll-plan" || arg == "--ll") {
         if (!nextValue(arg, val)) return false;
         a.cfg.llPlan = val;
+        a.cubeOnlyOptions.push_back("--ll-plan");
         return true;
     }
     if (arg == "--oll-looks") {
@@ -417,6 +478,7 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
             return false;
         }
         a.cfg.ollLooks = n;
+        a.cubeOnlyOptions.push_back("--oll-looks");
         return true;
     }
     if (arg == "--pll-looks") {
@@ -427,23 +489,28 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
             return false;
         }
         a.cfg.pllLooks = n;
+        a.cubeOnlyOptions.push_back("--pll-looks");
         return true;
     }
     if (arg == "--custom-chain") {
         if (!nextValue(arg, val)) return false;
         a.cfg.customChain = val;
+        a.cubeOnlyOptions.push_back("--custom-chain");
         return true;
     }
     if (arg == "--zz-cross") {
         a.cfg.zzCross = true;
+        a.cubeOnlyOptions.push_back("--zz-cross");
         return true;
     }
     if (arg == "--roux-eolr") {
         a.cfg.rouxEolr = true;
+        a.cubeOnlyOptions.push_back("--roux-eolr");
         return true;
     }
     if (arg == "--roux-right-block") {
         a.cfg.rouxRightBlock = true;
+        a.cubeOnlyOptions.push_back("--roux-right-block");
         return true;
     }
     if (arg == "--metric") {
@@ -455,6 +522,7 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
             err = "unknown metric '" + val + "' (use htm or qtm)";
             return false;
         }
+        a.metricRaw = l;
         a.haveMetric = true;
         return true;
     }
@@ -469,6 +537,7 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
             return false;
         }
         a.haveOptimalMode = true;
+        a.cubeOnlyOptions.push_back("--optimal-mode");
         return true;
     }
     if (arg == "--bld-edges" || arg == "--bld") {
@@ -481,6 +550,7 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
             return false;
         }
         a.haveBldEdges = true;
+        a.cubeOnlyOptions.push_back("--bld-edges");
         return true;
     }
     if (arg == "--time-limit-ms") {
@@ -557,10 +627,26 @@ bool applySolveOption(const std::vector<std::string>& args, size_t& i, SolveArgs
 bool resolveCubeFromArgs(const SolveArgs& a, const std::string& command, Cube& cube, std::string& err,
                          bool* usageError = nullptr) {
     if (usageError) *usageError = false;
-    if (a.havePositional && (a.haveScramble || a.haveFacelets)) {
-        err = "cannot combine a positional input with --scramble or --facelets";
+    int inputs = (a.havePositional ? 1 : 0) + (a.haveScramble ? 1 : 0) +
+                 (a.haveFacelets ? 1 : 0) + (a.haveState ? 1 : 0);
+    if (inputs > 1) {
+        err = "cannot combine more than one of positional input, --scramble, --facelets and --state";
         if (usageError) *usageError = true;
         return false;
+    }
+    if (a.haveState) {
+        std::string canonical;
+        std::string perr;
+        bool wasCanonical = false;
+        if (!parsePuzzleInput("3x3", a.state, false, canonical, &perr, &wasCanonical)) {
+            err = perr;
+            return false;
+        }
+        if (!wasCanonical) {
+            err = "--state expects a canonical 54-character facelet string";
+            return false;
+        }
+        return parseCubeText(canonical, cube, err, false);
     }
     std::string text;
     bool allowEmptyScramble = false;
@@ -617,6 +703,286 @@ bool resolveCubeFromArgs(const SolveArgs& a, const std::string& command, Cube& c
     return parseCubeText(text, cube, err, allowEmptyScramble);
 }
 
+void printMinimalErrorJson(const std::string& err, int exitCode) {
+    std::printf("{\"ok\":false,\"error\":%s,\"exitCode\":%d}\n", jsonString(err).c_str(), exitCode);
+}
+
+bool preparePuzzleSelection(SolveArgs& a, PuzzleResolution& res, std::string& err) {
+    uint64_t explicitSize = 0;
+    if (a.haveSize) {
+        if (!parsePositiveU64(a.sizeRaw, explicitSize)) {
+            err = "invalid --size value '" + a.sizeRaw + "' (expected a non-negative integer)";
+            return false;
+        }
+    }
+    if (!resolvePuzzle(a.puzzle, explicitSize, res, &err)) return false;
+    const PuzzleDescriptor& pd = *res.descriptor;
+    if (!pd.implemented) {
+        err = "puzzle '" + pd.id + "' is not implemented yet";
+        return false;
+    }
+    if (pd.id == "3x3") {
+        if (a.haveMethod && !parseMethodName(a.methodRaw, a.cfg.method)) {
+            err = "unknown method '" + a.methodRaw + "'";
+            return false;
+        }
+        return true;
+    }
+    if (!a.cubeOnlyOptions.empty()) {
+        err = "option " + a.cubeOnlyOptions.front() + " is only supported for the 3x3x3 puzzle";
+        return false;
+    }
+    if (a.haveFacelets) {
+        err = "--facelets is only supported for the 3x3x3 puzzle; use --state for canonical states";
+        return false;
+    }
+    if (a.haveMetric && a.metricRaw != "htm" && a.metricRaw != "qtm") {
+        err = "unknown metric '" + a.metricRaw + "' for " + pd.name + " (use htm or qtm)";
+        return false;
+    }
+    a.generic = PuzzleRunConfig{};
+    if (a.haveMethod) {
+        const PuzzleMethodDescriptor* md = findMethodDescriptor(pd, a.methodRaw);
+        if (!md) {
+            err = "unknown method '" + a.methodRaw + "' for " + pd.name;
+            return false;
+        }
+        if (!md->implemented) {
+            err = "method '" + md->id + "' is not implemented yet for " + pd.name;
+            return false;
+        }
+        a.generic.method = md->id;
+    } else {
+        for (const auto& md : pd.methods) {
+            if (md.implemented) {
+                a.generic.method = md.id;
+                break;
+            }
+        }
+        if (a.generic.method.empty()) {
+            err = "puzzle '" + pd.id + "' has no implemented methods yet";
+            return false;
+        }
+    }
+    a.generic.stopAfter = a.cfg.stopAfter;
+    a.generic.singleStage = a.cfg.singleStage;
+    a.generic.timeLimitMs = a.cfg.timeLimitMs;
+    a.generic.nodeLimit = a.cfg.nodeLimit;
+    if (a.haveMetric) a.generic.options["metric"] = a.metricRaw;
+    return true;
+}
+
+bool resolveGenericFromArgs(const SolveArgs& a, const PuzzleDescriptor& pd, std::string& canonical,
+                            std::string& err, bool* usageError) {
+    if (usageError) *usageError = false;
+    int inputs = (a.havePositional ? 1 : 0) + (a.haveScramble ? 1 : 0) +
+                 (a.haveFacelets ? 1 : 0) + (a.haveState ? 1 : 0);
+    if (inputs > 1) {
+        err = "cannot combine more than one of positional input, --scramble and --state";
+        if (usageError) *usageError = true;
+        return false;
+    }
+    if (a.haveState) {
+        std::string perr;
+        bool wasCanonical = false;
+        if (!parsePuzzleInput(pd.id, a.state, false, canonical, &perr, &wasCanonical)) {
+            err = perr;
+            return false;
+        }
+        if (!wasCanonical) {
+            err = "--state expects a canonical " + pd.name + " state (" + pd.stateFormat + ")";
+            return false;
+        }
+        return true;
+    }
+    std::string text;
+    bool allowEmpty = false;
+    if (a.havePositional) {
+        if (a.positional == "-") readAllStdin(text);
+        else text = a.positional;
+    } else if (a.haveScramble) {
+        text = a.scramble;
+        allowEmpty = true;
+    } else {
+        if (CUBE_ISATTY(fileno(stdin))) {
+            err = "no input: pass a scramble, --state STR, or '-' to read stdin";
+            if (usageError) *usageError = true;
+            return false;
+        }
+        readAllStdin(text);
+    }
+    if (trim(text).empty() && !allowEmpty) {
+        err = "empty input: expected a " + pd.name + " scramble or canonical state";
+        if (usageError) *usageError = true;
+        return false;
+    }
+    if (!parsePuzzleInput(pd.id, text, allowEmpty, canonical, &err, nullptr)) return false;
+    return true;
+}
+
+void printGenericHumanResult(const PuzzleDescriptor& pd, const PuzzleSession& session,
+                             const PuzzleRunConfig& cfg, const PuzzlePlanInfo& plan) {
+    const PuzzleSolveResult& r = session.result();
+    const PuzzleMethodDescriptor* md = findMethodDescriptor(pd, cfg.method);
+    std::printf("Puzzle: %s (%s)\n", pd.name.c_str(), pd.id.c_str());
+    std::printf("Method: %s", md ? md->name.c_str() : cfg.method.c_str());
+    if (md && md->beta) std::printf(" (beta)");
+    if (!cfg.singleStage.empty()) std::printf(" | single stage: %s", cfg.singleStage.c_str());
+    if (!cfg.stopAfter.empty()) std::printf(" | stop after: %s", cfg.stopAfter.c_str());
+    std::printf("\nPlan: ");
+    for (size_t i = 0; i < plan.stages.size(); ++i) {
+        if (i) std::printf(" -> ");
+        std::printf("%s", plan.stages[i].id.c_str());
+    }
+    std::printf("\n");
+    if (!r.ok || !r.verified) {
+        std::printf("Status: FAILED: %s\n", session.error().c_str());
+        return;
+    }
+    std::printf("Status: VERIFIED");
+    if (r.complete) std::printf(" (full %s solved)", pd.name.c_str());
+    else if (plan.singleStage) std::printf(" (single stage)");
+    else std::printf(" (stopped after '%s')", plan.requestedStop.c_str());
+    std::printf("\n");
+    double nps = r.elapsedMs > 0 ? static_cast<double>(r.nodes) * 1000.0 / r.elapsedMs : 0.0;
+    std::printf("Totals: %d HTM, %d QTM, %zu moves, %s, %s nodes", r.htm, r.qtm, r.moves.size(),
+                formatSeconds(r.elapsedMs).c_str(), formatInt(r.nodes).c_str());
+    if (r.nodes > 0) std::printf(" (%.2f M nodes/s)", nps / 1e6);
+    std::printf("\n");
+    std::string solution = r.solution;
+    if (solution.empty()) solution = "(no moves - already at goal)";
+    std::printf("Solution: %s\n", solution.c_str());
+    std::printf("Stages (%zu):\n", r.stages.size());
+    for (size_t i = 0; i < r.stages.size(); ++i) {
+        const PuzzleStageResult& stage = r.stages[i];
+        std::string alg = stage.alg.empty() ? "(skip)" : stage.alg;
+        std::printf("  %2zu. %-30s %s\n", i + 1, stage.name.c_str(), alg.c_str());
+        std::printf("      %d HTM / %d QTM / %zu moves / %s / %s nodes",
+                    stage.htm, stage.qtm, stage.moves.size(),
+                    formatSeconds(stage.elapsedMs).c_str(), formatInt(stage.nodes).c_str());
+        if (stage.fallback) std::printf(" [FALLBACK]");
+        if (!stage.caseName.empty()) std::printf(" | case: %s", stage.caseName.c_str());
+        std::printf("\n");
+        if (!stage.note.empty()) std::printf("      note: %s\n", stage.note.c_str());
+    }
+}
+
+int cmdSolveGeneric(SolveArgs& a, const PuzzleDescriptor& pd) {
+    std::string err;
+    bool usageError = false;
+    std::string canonical;
+    if (!resolveGenericFromArgs(a, pd, canonical, err, &usageError)) {
+        const int code = usageError ? 2 : 3;
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        if (a.json) printMinimalErrorJson(err, code);
+        return code;
+    }
+
+    PuzzlePlanInfo plan;
+    std::string planErr;
+    if (!buildPuzzlePlan(pd.id, a.generic, plan, &planErr)) {
+        std::fprintf(stderr, "error: %s\n", planErr.c_str());
+        if (a.json) printMinimalErrorJson(planErr, 2);
+        return 2;
+    }
+
+    std::string progMode = a.progressMode;
+    if (a.noProgress) progMode = "none";
+    if (progMode == "auto") {
+        if (a.jsonl) progMode = "jsonl";
+        else if (CUBE_ISATTY(fileno(stderr))) progMode = "tty";
+        else progMode = "none";
+    }
+    if (progMode != "auto" && progMode != "tty" && progMode != "jsonl" && progMode != "none") {
+        std::fprintf(stderr, "error: unknown --progress mode '%s'\n", progMode.c_str());
+        if (a.json) printMinimalErrorJson("unknown --progress mode '" + progMode + "'", 2);
+        return 2;
+    }
+
+    std::unique_ptr<PuzzleSession> session = createPuzzleSession(pd.id, &err);
+    if (!session) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        if (a.json) printMinimalErrorJson(err, 2);
+        return 2;
+    }
+    session->onProgress = [&](const Progress& p) {
+        if (progMode == "none") return;
+        if (progMode == "jsonl") {
+            std::fprintf(stderr, "%s\n", progressToJson(p).c_str());
+            std::fflush(stderr);
+            return;
+        }
+        static auto lastDraw = std::chrono::steady_clock::now();
+        bool important = p.kind == "done" || p.kind == "error" || p.phase == "done" ||
+                         p.phase == "ready" || p.done || p.cancelled;
+        auto now = std::chrono::steady_clock::now();
+        double since = std::chrono::duration<double, std::milli>(now - lastDraw).count();
+        if (!important && since < 60.0) return;
+        lastDraw = now;
+        std::string line = formatProgressLine(p);
+        std::fprintf(stderr, "\r\x1b[2K%s", line.c_str());
+        if (important) std::fprintf(stderr, "\n");
+        std::fflush(stderr);
+    };
+
+    gInterrupted = 0;
+    void (*prevSig)(int) = std::signal(SIGINT, onSigInt);
+    if (!session->start(canonical, a.generic, &err)) {
+        std::signal(SIGINT, prevSig);
+        int code = err.find("precondition failed") != std::string::npos ? 2
+                   : (err.find("invalid") != std::string::npos ? 3 : 4);
+        if (a.json) printMinimalErrorJson(err, code);
+        else std::fprintf(stderr, "error: %s\n", err.c_str());
+        return code;
+    }
+
+    SolveStatus status = SolveStatus::Running;
+    while (status == SolveStatus::Running) {
+        if (gInterrupted) session->cancel();
+        status = session->step(1000000);
+    }
+    std::signal(SIGINT, prevSig);
+
+    if (status == SolveStatus::Cancelled) {
+        std::string msg = "cancelled";
+        if (a.json) {
+            std::printf("%s\n", puzzleResultToJson(session->result(), plan, a.generic, pd.id, &msg, 4).c_str());
+        } else {
+            if (progMode == "tty") std::fprintf(stderr, "\n");
+            std::fprintf(stderr, "Cancelled.\n");
+        }
+        return 4;
+    }
+    if (status == SolveStatus::Error) {
+        std::string msg = session->error();
+        if (msg.empty()) msg = "solve failed";
+        if (a.json) {
+            std::printf("%s\n", puzzleResultToJson(session->result(), plan, a.generic, pd.id, &msg, 4).c_str());
+        } else {
+            if (progMode == "tty") std::fprintf(stderr, "\n");
+            std::fprintf(stderr, "error: %s\n", msg.c_str());
+        }
+        return 4;
+    }
+    if (status != SolveStatus::Done) {
+        std::string msg = "solver did not converge";
+        if (a.json) {
+            std::printf("%s\n", puzzleResultToJson(session->result(), plan, a.generic, pd.id, &msg, 4).c_str());
+        } else {
+            std::fprintf(stderr, "error: %s\n", msg.c_str());
+        }
+        return 4;
+    }
+
+    if (a.json) {
+        std::printf("%s\n", puzzleResultToJson(session->result(), plan, a.generic, pd.id, nullptr, 0).c_str());
+    } else {
+        if (progMode == "tty") std::fprintf(stderr, "\n");
+        printGenericHumanResult(pd, *session, a.generic, plan);
+    }
+    return 0;
+}
+
 int cmdSolve(const std::vector<std::string>& args) {
     SolveArgs a;
     std::string err;
@@ -662,6 +1028,14 @@ int cmdSolve(const std::vector<std::string>& args) {
         a.positional = positional[0];
         a.havePositional = true;
     }
+
+    PuzzleResolution pres;
+    if (!preparePuzzleSelection(a, pres, err)) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        if (a.json) printMinimalErrorJson(err, 2);
+        return 2;
+    }
+    if (pres.descriptor->id != "3x3") return cmdSolveGeneric(a, *pres.descriptor);
 
     Cube cube;
     bool usageError = false;
@@ -793,22 +1167,64 @@ int cmdSolve(const std::vector<std::string>& args) {
     return 0;
 }
 
-int cmdMethods(const std::vector<std::string>& args) {
-    bool json = false;
-    for (const auto& arg : args) {
-        if (arg == "--json") json = true;
-        else if (arg == "-h" || arg == "--help") {
-            std::printf("Usage: cube-solver methods [--json]\n");
-            return 0;
-        } else {
-            std::fprintf(stderr, "error: unknown methods option '%s'\n", arg.c_str());
-            return 2;
+void appendJsonStringArray(std::ostream& o, const std::vector<std::string>& v) {
+    o << "[";
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (i) o << ",";
+        o << jsonString(v[i]);
+    }
+    o << "]";
+}
+
+std::string puzzleMethodsToJson(const PuzzleDescriptor& pd) {
+    std::ostringstream o;
+    o << "{\"ok\":true,\"puzzle\":" << jsonString(pd.id) << ",\"name\":" << jsonString(pd.name)
+      << ",\"implemented\":" << (pd.implemented ? "true" : "false") << ",\"status\":"
+      << jsonString(pd.implemented ? "implemented" : "planned") << ",\"notation\":"
+      << jsonString(pd.notation) << ",\"stateFormat\":" << jsonString(pd.stateFormat)
+      << ",\"renderer\":" << jsonString(pd.renderer) << ",\"methods\":[";
+    for (size_t i = 0; i < pd.methods.size(); ++i) {
+        const PuzzleMethodDescriptor& m = pd.methods[i];
+        if (i) o << ",";
+        o << "{\"id\":" << jsonString(m.id) << ",\"name\":" << jsonString(m.name)
+          << ",\"description\":" << jsonString(m.description) << ",\"aliases\":";
+        appendJsonStringArray(o, m.aliases);
+        o << ",\"beta\":" << (m.beta ? "true" : "false")
+          << ",\"implemented\":" << (m.implemented ? "true" : "false") << ",\"stages\":[";
+        for (size_t j = 0; j < m.stages.size(); ++j) {
+            if (j) o << ",";
+            o << "{\"id\":" << jsonString(m.stages[j].id) << ",\"name\":"
+              << jsonString(m.stages[j].name) << "}";
         }
+        o << "],\"stopAfter\":";
+        appendJsonStringArray(o, m.stopAfter);
+        o << ",\"options\":";
+        appendJsonStringArray(o, m.options);
+        o << "}";
     }
-    if (json) {
-        std::printf("%s", describeMethodsJson().c_str());
-        return 0;
+    o << "]}";
+    return o.str();
+}
+
+void printPuzzleMethodsHuman(const PuzzleDescriptor& pd) {
+    std::printf("%s (%s) — %s\n", pd.name.c_str(), pd.id.c_str(),
+                pd.implemented ? "implemented" : "planned");
+    std::printf("  Renderer: %s | Notation: %s\n", pd.renderer.c_str(), pd.notation.c_str());
+    for (const auto& m : pd.methods) {
+        std::printf("  - %s", m.id.c_str());
+        if (m.beta) std::printf(" (beta)");
+        if (!m.implemented) std::printf(" [planned]");
+        std::printf(" — %s\n", m.name.c_str());
+        std::printf("      stages: ");
+        for (size_t j = 0; j < m.stages.size(); ++j) {
+            if (j) std::printf(" -> ");
+            std::printf("%s", m.stages[j].id.c_str());
+        }
+        std::printf("\n");
     }
+}
+
+void printCube3MethodsHuman() {
     std::printf("Methods: optimal, cfop, roux, zz, petrus, bld\n\n");
     std::printf("Optimal:\n  Two-phase Kociemba. Modes: fast (first solution), optimal (proven optimal).\n");
     std::printf("  Metrics: HTM (default), QTM.\n\n");
@@ -832,6 +1248,106 @@ int cmdMethods(const std::vector<std::string>& args) {
     std::printf("  coll, ollcp, zbls, vhls, wv, zbll, eoline, eocross, zzf2l, fb, sb, cmll, lse_eo,\n");
     std::printf("  lse_ulur, lse_l4e, p222, p223, petrus_eo, petrus_crossedge, petrus_f2l, optimal, bld.\n\n");
     std::printf("Use `cube-solver methods --json` for the full machine-readable registry.\n");
+}
+
+int cmdMethods(const std::vector<std::string>& args) {
+    bool json = false;
+    std::string puzzle = "3x3";
+    bool havePuzzle = false;
+    std::string sizeRaw;
+    bool haveSize = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg == "--json") json = true;
+        else if (arg == "-h" || arg == "--help") {
+            std::printf("Usage: cube-solver methods [--json] [--puzzle NAME] [--size N]\n");
+            return 0;
+        } else if (arg == "--puzzle") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "error: missing value for --puzzle\n");
+                return 2;
+            }
+            puzzle = args[++i];
+            havePuzzle = true;
+        } else if (arg.rfind("--puzzle=", 0) == 0) {
+            puzzle = arg.substr(9);
+            havePuzzle = true;
+        } else if (arg == "--size") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "error: missing value for --size\n");
+                return 2;
+            }
+            sizeRaw = args[++i];
+            haveSize = true;
+        } else if (arg.rfind("--size=", 0) == 0) {
+            sizeRaw = arg.substr(7);
+            haveSize = true;
+        } else {
+            std::fprintf(stderr, "error: unknown methods option '%s'\n", arg.c_str());
+            return 2;
+        }
+    }
+    if (!havePuzzle && !haveSize) {
+        if (json) {
+            std::printf("%s", describeMethodsJson().c_str());
+            return 0;
+        }
+        printCube3MethodsHuman();
+        return 0;
+    }
+    uint64_t explicitSize = 0;
+    if (haveSize && !parsePositiveU64(sizeRaw, explicitSize)) {
+        std::fprintf(stderr, "error: invalid --size value '%s'\n", sizeRaw.c_str());
+        return 2;
+    }
+    PuzzleResolution res;
+    std::string err;
+    if (!resolvePuzzle(puzzle, explicitSize, res, &err)) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        if (json) printMinimalErrorJson(err, 2);
+        return 2;
+    }
+    if (res.descriptor->id == "3x3") {
+        if (json) std::printf("%s", describeMethodsJson().c_str());
+        else printCube3MethodsHuman();
+        return 0;
+    }
+    if (json) std::printf("%s\n", puzzleMethodsToJson(*res.descriptor).c_str());
+    else printPuzzleMethodsHuman(*res.descriptor);
+    return 0;
+}
+
+int cmdPuzzles(const std::vector<std::string>& args) {
+    bool json = false;
+    for (const auto& arg : args) {
+        if (arg == "--json") json = true;
+        else if (arg == "-h" || arg == "--help") {
+            std::printf("Usage: cube-solver puzzles [--json]\n");
+            return 0;
+        } else {
+            std::fprintf(stderr, "error: unknown puzzles option '%s'\n", arg.c_str());
+            return 2;
+        }
+    }
+    if (json) {
+        std::printf("%s\n", puzzlesJson().c_str());
+        return 0;
+    }
+    std::printf("Supported puzzles (beta methods are marked):\n");
+    for (const auto& pd : puzzleDescriptors()) {
+        std::printf("\n%s — %s [%s]\n", pd.id.c_str(), pd.name.c_str(),
+                    pd.implemented ? "implemented" : "planned");
+        if (pd.arbitrarySize) std::printf("  size: arbitrary N >= 2 (--size N)\n");
+        else if (pd.fixedSize) std::printf("  size: %llu\n", static_cast<unsigned long long>(pd.fixedSize));
+        std::printf("  renderer: %s | notation: %s\n", pd.renderer.c_str(), pd.notation.c_str());
+        for (const auto& m : pd.methods) {
+            std::printf("  - %s", m.id.c_str());
+            if (m.beta) std::printf(" (beta)");
+            if (!m.implemented) std::printf(" [planned]");
+            std::printf(" — %s\n", m.name.c_str());
+        }
+    }
+    std::printf("\nUse `cube-solver puzzles --json` or `cube-solver methods --puzzle NAME --json` for details.\n");
     return 0;
 }
 
@@ -962,17 +1478,54 @@ int cmdValidate(const std::vector<std::string>& args) {
     bool json = false;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& arg = args[i];
+        auto need = [&](const char* name, std::string& out) -> bool {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "error: missing value for %s\n", name);
+                return false;
+            }
+            out = args[++i];
+            return true;
+        };
+        std::string val;
         if (arg == "--json") json = true;
         else if (arg == "-h" || arg == "--help") {
-            std::printf("Usage: cube-solver validate [SCRAMBLE | --facelets 54-CHARS | -] [--json]\n");
+            std::printf("Usage: cube-solver validate [INPUT | --scramble ALG | --state STATE | --facelets 54-CHARS | -] [--puzzle NAME] [--size N] [--json]\n");
             return 0;
         } else if (arg == "--facelets") {
-            if (i + 1 >= args.size()) {
-                std::fprintf(stderr, "error: missing value for --facelets\n");
-                return 2;
-            }
-            a.facelets = args[++i];
+            if (!need("--facelets", val)) return 2;
+            a.facelets = val;
             a.haveFacelets = true;
+        } else if (arg.rfind("--facelets=", 0) == 0) {
+            a.facelets = arg.substr(11);
+            a.haveFacelets = true;
+        } else if (arg == "--state") {
+            if (!need("--state", val)) return 2;
+            a.state = val;
+            a.haveState = true;
+        } else if (arg.rfind("--state=", 0) == 0) {
+            a.state = arg.substr(8);
+            a.haveState = true;
+        } else if (arg == "--scramble") {
+            if (!need("--scramble", val)) return 2;
+            a.scramble = val;
+            a.haveScramble = true;
+        } else if (arg.rfind("--scramble=", 0) == 0) {
+            a.scramble = arg.substr(11);
+            a.haveScramble = true;
+        } else if (arg == "--puzzle") {
+            if (!need("--puzzle", val)) return 2;
+            a.puzzle = val;
+            a.havePuzzle = true;
+        } else if (arg.rfind("--puzzle=", 0) == 0) {
+            a.puzzle = arg.substr(9);
+            a.havePuzzle = true;
+        } else if (arg == "--size") {
+            if (!need("--size", val)) return 2;
+            a.sizeRaw = val;
+            a.haveSize = true;
+        } else if (arg.rfind("--size=", 0) == 0) {
+            a.sizeRaw = arg.substr(7);
+            a.haveSize = true;
         } else if (arg == "-" || arg.empty() || arg[0] != '-') {
             positional.push_back(arg);
         } else {
@@ -984,6 +1537,13 @@ int cmdValidate(const std::vector<std::string>& args) {
         a.positional = positional[0];
         a.havePositional = true;
     } else if (positional.size() > 1) {
+        bool allTokens = true;
+        for (const auto& p : positional)
+            if (p == "-") allTokens = false;
+        if (!allTokens) {
+            std::fprintf(stderr, "error: too many positional arguments\n");
+            return 2;
+        }
         std::string joined;
         for (size_t i = 0; i < positional.size(); ++i) {
             if (i) joined += " ";
@@ -992,6 +1552,35 @@ int cmdValidate(const std::vector<std::string>& args) {
         a.positional = joined;
         a.havePositional = true;
     }
+
+    PuzzleResolution pres;
+    if (!preparePuzzleSelection(a, pres, err)) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        if (json) printMinimalErrorJson(err, 2);
+        return 2;
+    }
+    if (pres.descriptor->id != "3x3") {
+        const PuzzleDescriptor& pd = *pres.descriptor;
+        bool usageError = false;
+        std::string canonical;
+        bool ok = resolveGenericFromArgs(a, pd, canonical, err, &usageError);
+        if (json) {
+            if (ok) {
+                std::printf("{\"ok\":true,\"valid\":true,\"puzzle\":%s,\"state\":%s}\n",
+                            jsonString(pd.id).c_str(), jsonString(canonical).c_str());
+            } else {
+                std::printf("{\"ok\":false,\"valid\":false,\"puzzle\":%s,\"error\":%s}\n",
+                            jsonString(pd.id).c_str(), jsonString(err).c_str());
+            }
+        } else if (ok) {
+            std::printf("Valid %s state.\nState: %s\n", pd.name.c_str(), canonical.c_str());
+        } else {
+            std::fprintf(stderr, "error: %s\n", err.c_str());
+        }
+        if (ok) return 0;
+        return usageError ? 2 : 3;
+    }
+
     Cube cube;
     bool usageError = false;
     bool ok = resolveCubeFromArgs(a, "validate", cube, err, &usageError);
@@ -1033,6 +1622,7 @@ int main(int argc, char** argv) {
     }
     if (cmd == "solve") return cmdSolve(rest);
     if (cmd == "methods") return cmdMethods(rest);
+    if (cmd == "puzzles") return cmdPuzzles(rest);
     if (cmd == "tables") return cmdTables(rest);
     if (cmd == "validate") return cmdValidate(rest);
     std::fprintf(stderr, "error: unknown command '%s' (try `cube-solver help`)\n", cmd.c_str());

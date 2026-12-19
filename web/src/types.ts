@@ -3,7 +3,8 @@ export type Neutrality = 'fixed' | 'opposite' | 'full';
 export type SearchDepth = 'off' | 'normal' | 'extended';
 
 export interface SolveConfig {
-  method: MethodId;
+  puzzle?: string;
+  method: string;
   neutrality: Neutrality;
   searchDepth: SearchDepth;
   rouxRightBlock: boolean;
@@ -89,7 +90,11 @@ export interface SolveResult {
   ok: boolean;
   error?: string;
   exitCode?: number;
+  puzzle?: string;
   method?: string;
+  methodName?: string;
+  beta?: boolean;
+  inputState?: string;
   neutrality?: string;
   neutralityLabel?: string;
   searchDepth?: string;
@@ -133,4 +138,43 @@ export interface MethodsRegistry {
   singleStages: { id: string; name: string }[];
   metrics: string[];
   optimalModes: string[];
+}
+
+export interface PuzzleMethodDescriptor {
+  id: string;
+  name: string;
+  description: string;
+  aliases: string[];
+  beta: boolean;
+  implemented: boolean;
+  stages: PlanStageInfo[];
+  stopAfter: string[];
+  options: string[];
+}
+
+export interface PuzzleDescriptor {
+  id: string;
+  name: string;
+  aliases: string[];
+  implemented: boolean;
+  status: 'implemented' | 'planned' | string;
+  arbitrarySize: boolean;
+  fixedSize?: number;
+  notation: string;
+  stateFormat: string;
+  inputModes: string[];
+  renderer: string;
+  methods: PuzzleMethodDescriptor[];
+}
+
+export interface PuzzlesRegistry {
+  version: string;
+  puzzles: PuzzleDescriptor[];
+}
+
+export interface RandomScrambleResponse {
+  ok: boolean;
+  scramble?: string;
+  state?: string;
+  error?: string;
 }

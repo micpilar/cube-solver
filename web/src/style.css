@@ -246,6 +246,75 @@ a:hover {
   padding: 18px 20px 20px;
 }
 
+/* ------------------------------------------------------------------ puzzle selector */
+
+.puzzle-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 13px 17px;
+  margin-bottom: 18px;
+}
+
+.puzzle-bar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.puzzle-bar-main .option-label {
+  margin-bottom: 0;
+}
+
+.puzzle-select {
+  width: auto;
+  min-width: 190px;
+  max-width: min(100%, 460px);
+  padding: 8px 34px 8px 11px;
+  font-weight: 650;
+}
+
+.puzzle-select option:disabled {
+  color: var(--muted);
+}
+
+.puzzle-bar-meta {
+  flex: 1 1 260px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.puzzle-planned {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #fde68a;
+}
+
+.mode-badge.planned {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.11);
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+.beta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  line-height: 1.45;
+  white-space: nowrap;
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+}
+
 .panel-head {
   display: flex;
   align-items: center;
@@ -927,11 +996,24 @@ textarea {
   transform: translateY(-1px);
 }
 
+.method-name-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .method-tab .method-name {
   font-size: 14px;
   font-weight: 720;
   color: var(--text);
   letter-spacing: -0.01em;
+}
+
+.method-tab .beta-badge {
+  padding: 1px 5px;
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
 }
 
 .method-tab .method-tag {
@@ -1989,6 +2071,7 @@ body.solving .stat-value {
 
 /* ------------------------------------------------------------------ solving lock */
 
+body.solving .puzzle-bar,
 body.solving .cube-toolbar,
 body.solving .input-grid,
 body.solving .method-tabs,
@@ -1997,6 +2080,7 @@ body.solving .secondary-options {
   opacity: 0.55;
 }
 
+body.solving .puzzle-bar,
 body.solving .cube-toolbar,
 body.solving .input-grid,
 body.solving .method-tabs,
@@ -2079,6 +2163,15 @@ body.solving .secondary-options {
   .solver-panel {
     padding: 14px;
     border-radius: 18px;
+  }
+
+  .puzzle-bar {
+    padding: 12px 14px;
+  }
+
+  .puzzle-select {
+    min-width: 0;
+    flex: 1 1 160px;
   }
 
   .cube-toolbar {

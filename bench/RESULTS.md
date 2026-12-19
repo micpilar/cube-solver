@@ -68,3 +68,19 @@ Native runs in-process via `build/bench_native`; WASM runs in-module via `bench/
 | Optimal Proven HTM | 41.0 | 44.5 | 0.05 | 7.5 | 10.4 | 49,425 |
 | Optimal Proven QTM | 41.2 | 268 | 0.78 | 7.6 | 10.4 | 4,820,355 |
 
+
+## Multi-puzzle Phase 1 — Square-1 (2026-12-19)
+
+- Host/toolchain: same as above; single-threaded WASM build 819 KB (Emscripten).
+- Cold process startup/shape-table build: `cube-solver solve --puzzle sq1 ... --json`
+  reported ~130–145 ms wall including table build (first Square-1 solve).
+- Warm soak (`sq1_tests`, default 10,000 random states per method, lengths 1–32):
+  Vandenbergh 10,000 states in 581 ms (~0.06 ms/solve, max 158 moves);
+  Lin 10,000 states in 618 ms (~0.06 ms/solve, max 173 moves).
+- WASM smoke (`web/scripts/wasm-smoke.mjs`, Node in-module): first Vandenbergh
+  solve ~290 ms including shape table build; subsequent Lin solve ~34 ms.
+- CLI tests cover JSON/exit codes, stop/single-stage, preconditions and limits;
+  Playwright covers selector, 3D view, scramble/random scramble, solve,
+  stage breakdown, playback, cleared beta badges and per-puzzle state preservation.
+- Adversarial shapes: 111 unique fixtures (including non-cubic, cut-jammed and
+  single-twist states), solved and replayed by both Vandenbergh and Lin.

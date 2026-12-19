@@ -2,6 +2,9 @@ import { test, expect, type Page } from '@playwright/test';
 
 const SCRAMBLE = "R U R' U' F2 L D B' R2 U2";
 const SCRAMBLED_FACELETS = 'UDRUUBFLBDLBURLBRLUDRUFRRBDDULDDFFRDLFRDLLUBFUFBFBRFBL';
+const SQ1_SOLVED = '001223445667899abbcddeff1';
+const SQ1_SCRAMBLE = '(-2,-1)/(3,0)/(-4,-3)/';
+const SQ1_SCRAMBLED_STATE = '22566799adde00bbc1ff83440';
 
 async function openApp(page: Page): Promise<void> {
   await page.goto('./');
@@ -384,4 +387,271 @@ test('facelet validation, painting palette and cube reset controls', async ({ pa
   await expect(page.locator('#faceletInput')).toHaveValue(
     'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB',
   );
+});
+
+test('registry-driven puzzle selector lists implemented and planned puzzles', async ({ page }) => {
+  await openApp(page);
+  const select = page.locator('#puzzleSelect');
+  await expect(select).toHaveValue('3x3');
+  await expect(select).toBeEnabled();
+  await expect(select.locator('option')).toHaveCount(10);
+  await expect(select.locator('option[value="3x3"]')).toBeEnabled();
+  await expect(select.locator('option[value="3x3"]')).toHaveText('3x3x3');
+  await expect(select.locator('option[value="sq1"]')).toBeEnabled();
+  await expect(select.locator('option[value="sq1"]')).toHaveText('Square-1');
+  await expect(page.locator('#puzzleStatusBadge')).toHaveText('Implemented');
+  await expect(page.locator('#puzzleMeta')).toContainText('54 facelets in URFDLB order');
+  await expect(page.locator('#puzzlePlanned')).toBeHidden();
+
+  const planned: [string, RegExp][] = [
+    ['2x2', /2x2x2 — Planned · Optimal, Ortega, Layer-by-layer/],
+    ['4x4', /4x4x4 — Planned · Reduction, Yau \(beta\)/],
+    ['nxn', /NxNxN — Planned · Reduction, Yau \(beta\), Beginner reduction/],
+    ['skewb', /Skewb — Planned · Optimal, Sarah's Advanced \(beta\), Layer-by-layer/],
+    ['clock', /Rubik's Clock — Planned · Standard\/Flip, 7-Simul No-Flip \(beta\)/],
+    ['megaminx', /Megaminx — Planned · Beginner layer-by-layer, Westlund S2L \+ 4LLL \(beta\)/],
+    ['pyraminx', /Pyraminx — Planned · Optimal, Layer-by-layer, V-first\/1-Flip \(beta\)/],
+    ['fto', /Face-Turning Octahedron — Planned · Beginner, Bencisco \(beta\)/],
+  ];
+  for (const [id, pattern] of planned) {
+    const opt = select.locator(`option[value="${id}"]`);
+    await expect(opt, id).toBeDisabled();
+    await expect(opt, id).toHaveText(pattern);
+    await expect(opt, id).toHaveAttribute('data-status', 'planned');
+  }
+});
+
+test('Square-1 selector swaps view, method tabs and clears beta badges', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#puzzleSelect').selectOption('sq1');
+  await expect(page.locator('#cubeHeading')).toHaveText('Interactive Square-1');
+  await expect(page.locator('#puzzleStatusBadge')).toHaveText('Implemented');
+  await expect(page.locator('#puzzleMeta')).toContainText('25-char canonical slot string');
+  await expect(page.locator('#stateInputLabel')).toHaveText('State input');
+  await expect(page.locator('#applyFaceletBtn')).toHaveText('Apply state');
+  await expect(page.locator('#faceletInput')).toHaveValue(SQ1_SOLVED);
+  await expect(page.locator('#stateStatus')).toContainText('Solved Square-1');
+  await expect(page.locator('#paintToggleBtn')).toBeHidden();
+  await expect(page.locator('#paintPalette')).toBeHidden();
+  await expect(page.locator('canvas.cube-canvas')).toBeVisible();
+  await expect(page.locator('#solveBtnLabel')).toHaveText('Solve Square-1');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+
+  await expect(page.locator('.method-tab')).toHaveCount(2);
+  await expect(page.locator('.method-tab[data-method="vandenbergh"]')).toHaveClass(/active/);
+  await expect(page.locator('.method-tab[data-method="vandenbergh"] .beta-badge')).toHaveCount(0);
+  await expect(page.locator('.method-tab[data-method="vandenbergh"]')).toHaveAttribute('data-beta', 'false');
+  await expect(page.locator('.method-tab[data-method="lin"] .beta-badge')).toHaveCount(0);
+  await expect(page.locator('.method-tab[data-method="lin"]')).toHaveAttribute('data-beta', 'false');
+  await expect(page.locator('#methodBlurb')).toContainText('Cubeshape');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Cubeshape',
+    'Corner Orientation (CO)',
+    'Edge Orientation (EO)',
+    'Corner Permutation (CP)',
+    'Edge Permutation (EP)',
+  ]);
+  await expect(page.locator('#planMeta')).toHaveText('5 stages');
+
+  await page.locator('.method-tab[data-method="lin"]').click();
+  await expect(page.locator('.method-tab[data-method="lin"]')).toHaveClass(/active/);
+  await expect(page.locator('#methodBlurb')).toContainText('Orient Both Layers');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Cubeshape',
+    'Orient Both Layers (OBL)',
+    'Permute Both Layers (PBL)',
+  ]);
+  await expect(page.locator('#planMeta')).toHaveText('3 stages');
+  await expect(page.locator('#singleStageSelect option')).toHaveText([
+    'None — run the method plan',
+    'Cubeshape',
+    'Orient Both Layers (OBL)',
+    'Permute Both Layers (PBL)',
+  ]);
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+});
+
+test('Square-1 scramble, solve, stage cards and playback work end to end', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#puzzleSelect').selectOption('sq1');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+
+  await page.locator('#scrambleInput').fill(SQ1_SCRAMBLE);
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#scrambleError')).toBeHidden();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await expect(page.locator('#stateMeta')).toHaveText('6-move scramble');
+  await expect(page.locator('#faceletInput')).toHaveValue(SQ1_SCRAMBLED_STATE);
+  await expect(page.locator('#scrambleInput')).toHaveValue(SQ1_SCRAMBLE);
+
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.verified-badge')).toContainText('Verified solution');
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.result-summary')).toContainText('Vandenbergh');
+  await expect(page.locator('.result-summary .beta-badge')).toHaveCount(0);
+  await expect(page.locator('#resultMeta')).toContainText('moves · verified');
+  await expect(page.locator('#resultMeta')).not.toContainText('HTM');
+  await expect(page.locator('.stage-card')).toHaveCount(5);
+  await expect(page.locator('.stage-card .stage-name')).toHaveText([
+    'Cubeshape',
+    'Corner Orientation (CO)',
+    'Edge Orientation (EO)',
+    'Corner Permutation (CP)',
+    'Edge Permutation (EP)',
+  ]);
+
+  const solution = (await page.locator('.solution-text').innerText()).trim();
+  expect(solution).toContain('/');
+  expect(solution).toContain('(');
+  await page.locator('.solution-actions button', { hasText: 'Copy' }).click();
+  await expect.poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).trim()).toBe(solution);
+
+  await expect(page.locator('#playbackBar')).toBeVisible();
+  await expect(page.locator('#playbackCounter')).toHaveText(/^0 \/ \d+$/);
+  const total = Number((await page.locator('#playbackCounter').innerText()).split('/')[1].trim());
+  expect(total).toBeGreaterThan(0);
+
+  await page.locator('#playbackScrubber').evaluate((el: HTMLInputElement, max: string) => {
+    el.value = max;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, String(total));
+  await expect(page.locator('#playbackCounter')).toHaveText(`${total} / ${total}`);
+  await expect(page.locator('#playbackStage')).toHaveText('Puzzle solved');
+
+  // Stage playback jumps to the selected stage range.
+  const firstStage = page.locator('.stage-card').first();
+  await expect(firstStage.locator('.stage-meta-line')).toContainText('5 moves');
+  await firstStage.locator('button', { hasText: 'Play' }).click();
+  await expect(page.locator('#playbackStage')).toHaveText(/Cubeshape|Corner Orientation/);
+
+  // Reset restores the solved Square-1 canonical state and clears the result.
+  await page.locator('#resetCubeBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Solved Square-1');
+  await expect(page.locator('#faceletInput')).toHaveValue(SQ1_SOLVED);
+  await expect(page.locator('#scrambleInput')).toHaveValue('');
+  await expect(page.locator('#resultContent')).toBeHidden();
+  await expect(page.locator('#playbackBar')).toBeHidden();
+});
+
+test('Square-1 Lin solves and enforces single-stage preconditions', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#puzzleSelect').selectOption('sq1');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+  await page.locator('.method-tab[data-method="lin"]').click();
+  await expect(page.locator('.method-tab[data-method="lin"]')).toHaveClass(/active/);
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Cubeshape',
+    'Orient Both Layers (OBL)',
+    'Permute Both Layers (PBL)',
+  ]);
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+
+  await page.locator('#scrambleInput').fill(SQ1_SCRAMBLE);
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.verified-badge')).toContainText('Verified solution');
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.result-summary')).toContainText('Lin');
+  await expect(page.locator('.result-summary .beta-badge')).toHaveCount(0);
+  await expect(page.locator('#resultMeta')).toContainText('moves · verified');
+  await expect(page.locator('.stage-card')).toHaveCount(3);
+  await expect(page.locator('.stage-card .stage-name')).toHaveText([
+    'Cubeshape',
+    'Orient Both Layers (OBL)',
+    'Permute Both Layers (PBL)',
+  ]);
+
+  const total = Number((await page.locator('#playbackCounter').innerText()).split('/')[1].trim());
+  expect(total).toBeGreaterThan(0);
+  await page.locator('#playbackScrubber').evaluate((el: HTMLInputElement, max: string) => {
+    el.value = max;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, String(total));
+  await expect(page.locator('#playbackStage')).toHaveText('Puzzle solved');
+
+  // Vandenbergh single-stage CO requires a cubic shape.
+  await page.locator('.method-tab[data-method="vandenbergh"]').click();
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+  await page.locator('#singleStageSelect').selectOption('co');
+  await expect(page.locator('#planMeta')).toHaveText('Single stage');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText(['Corner Orientation (CO)']);
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('.result-error')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.result-error')).toContainText('precondition');
+  await expect(page.locator('#progressStatus')).toHaveText('Failed');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+});
+
+test('Square-1 random scramble, state input validation and reset controls', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#puzzleSelect').selectOption('sq1');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+
+  await page.locator('#randomScrambleBtn').click();
+  await expect(page.locator('#scrambleInput')).not.toHaveValue('');
+  await expect(page.locator('#stateStatus')).toContainText('Random scramble applied');
+  await expect(page.locator('#stateMeta')).toContainText(/-move scramble/);
+  const canonical = await page.locator('#faceletInput').inputValue();
+  expect(canonical).toMatch(/^[0-9a-f]{24}[01]$/);
+
+  await page.locator('#resetCubeBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Solved Square-1');
+  await expect(page.locator('#faceletInput')).toHaveValue(SQ1_SOLVED);
+  await expect(page.locator('#scrambleInput')).toHaveValue('');
+
+  await page.locator('.facelet-details summary').click();
+  await page.locator('#faceletInput').fill('0'.repeat(25));
+  await page.locator('#applyFaceletBtn').click();
+  await expect(page.locator('#faceletError')).not.toHaveText('');
+  await expect(page.locator('#stateStatus')).toContainText('Solved Square-1');
+
+  await page.locator('#faceletInput').fill(SQ1_SCRAMBLED_STATE);
+  await page.locator('#applyFaceletBtn').click();
+  await expect(page.locator('#faceletError')).toHaveText('');
+  await expect(page.locator('#stateStatus')).toContainText('Custom Square-1 state');
+  await expect(page.locator('#stateMeta')).toHaveText('canonical state');
+  await expect(page.locator('#faceletInput')).toHaveValue(SQ1_SCRAMBLED_STATE);
+});
+
+test('switching puzzles preserves per-puzzle input, scramble and method snapshots', async ({ page }) => {
+  await openApp(page);
+  await applyScramble(page);
+  await selectMethod(page, 'roux');
+  await expect(page.locator('#planStages .plan-step-name').first()).toHaveText('FB (first block)');
+
+  await page.locator('#puzzleSelect').selectOption('sq1');
+  await expect(page.locator('#faceletInput')).toHaveValue(SQ1_SOLVED);
+  await expect(page.locator('#methodBlurb')).toContainText('Cubeshape');
+  await page.locator('#scrambleInput').fill(SQ1_SCRAMBLE);
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#faceletInput')).toHaveValue(SQ1_SCRAMBLED_STATE);
+  await page.locator('.method-tab[data-method="lin"]').click();
+  await expect(page.locator('.method-tab[data-method="lin"]')).toHaveClass(/active/);
+
+  await page.locator('#puzzleSelect').selectOption('3x3');
+  await expect(page.locator('#cubeHeading')).toHaveText('Interactive cube');
+  await expect(page.locator('#faceletInput')).toHaveValue(SCRAMBLED_FACELETS);
+  await expect(page.locator('#scrambleInput')).toHaveValue(SCRAMBLE);
+  await expect(page.locator('#faceletInput')).not.toHaveValue(/^[0-9a-f]{24}[01]$/);
+  await expect(page.locator('#solveBtnLabel')).toHaveText('Solve cube');
+  await expect(page.locator('.method-tab[data-method="roux"]')).toHaveClass(/active/);
+  await expect(page.locator('#planStages .plan-step-name').first()).toHaveText('FB (first block)');
+  await expect(page.locator('canvas.cube-canvas')).toBeVisible();
+
+  await page.locator('#puzzleSelect').selectOption('sq1');
+  await expect(page.locator('#faceletInput')).toHaveValue(SQ1_SCRAMBLED_STATE);
+  await expect(page.locator('#scrambleInput')).toHaveValue(SQ1_SCRAMBLE);
+  await expect(page.locator('#methodBlurb')).toContainText('Orient Both Layers');
+  await expect(page.locator('.method-tab[data-method="lin"]')).toHaveClass(/active/);
+  await expect(page.locator('#solveBtnLabel')).toHaveText('Solve Square-1');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Cubeshape',
+    'Orient Both Layers (OBL)',
+    'Permute Both Layers (PBL)',
+  ]);
 });

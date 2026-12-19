@@ -7,6 +7,7 @@ import {
   parseMove,
   type Vec3,
 } from './cubeMoves';
+import type { PuzzleView } from './puzzleView';
 
 interface Cubie {
   obj: THREE.Group;
@@ -55,7 +56,7 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-export class Cube3D {
+export class Cube3D implements PuzzleView {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -178,6 +179,14 @@ export class Cube3D {
       this.stickerMeshes[def.index] = mesh;
       this.stickerMaterials[def.index] = mat;
     }
+  }
+
+  setState(state: string): void {
+    this.setFacelets(state);
+  }
+
+  getState(): string {
+    return this.getFacelets();
   }
 
   setFacelets(facelets: string): void {

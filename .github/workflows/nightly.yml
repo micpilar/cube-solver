@@ -1,0 +1,28 @@
+name: Nightly soak
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    name: Long deterministic soak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Square-1 long soak (200,000 deterministic states per method)
+        run: ./build/sq1_tests 200000
+
+      - name: 3x3 randomized soak (5,000 states)
+        run: ./build/soak_tests --states 5000

@@ -1,5 +1,11 @@
 /// <reference lib="webworker" />
-import type { MethodsRegistry, PlanPreview, SolveConfig, SolveResult } from './types';
+import type {
+  MethodsRegistry,
+  PlanPreview,
+  PuzzlesRegistry,
+  SolveConfig,
+  SolveResult,
+} from './types';
 
 interface WasmModule {
   HEAPU8: Uint8Array;
@@ -10,11 +16,28 @@ interface WasmModule {
   UTF8ToString(ptr: number): string;
   _cs_version(): number;
   _cs_describe_methods_json(): number;
+  _cs_puzzles_json(): number;
   _cs_last_error(): number;
   _cs_plan_json(cfg: number): number;
   _cs_parse_scramble(text: number, out: number, outCap: number, err: number, errCap: number): number;
+  _cs_parse_puzzle_scramble(
+    puzzle: number,
+    text: number,
+    out: number,
+    outCap: number,
+    err: number,
+    errCap: number,
+  ): number;
+  _cs_random_scramble(
+    puzzle: number,
+    length: number,
+    out: number,
+    outCap: number,
+    err: number,
+    errCap: number,
+  ): number;
   _cs_parse_facelets(text: number, out: number, outCap: number, err: number, errCap: number): number;
-  _cs_start(facelets: number, cfg: number): number;
+  _cs_start(state: number, cfg: number): number;
   _cs_step(handle: number, budget: number): number;
   _cs_cancel(handle: number): void;
   _cs_free(handle: number): void;
@@ -24,9 +47,11 @@ interface WasmModule {
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 const BASE = import.meta.env.BASE_URL || '/cube-solver/';
+const STATE_BUF_CAP = 512;
+const ERR_BUF_CAP = 1024;
 
 let mod: WasmModule | null = null;
-let faceletBuf = 0;
+let stateBuf = 0;
 let errBuf = 0;
 let activeHandle = 0;
 let running = false;
@@ -55,26 +80,45 @@ function withTwoStrings<T>(a: string, b: string, fn: (pa: number, pb: number) =>
   return withString(a, (pa) => withString(b, (pb) => fn(pa, pb)));
 }
 
+function sanitizeValue(v: unknown, fallback: string): string {
+  return String(v ?? fallback).replace(/&/g, ' ');
+}
+
 function configToText(c: Partial<SolveConfig>): string {
-  const entries: [string, string][] = [
-    ['method', c.method ?? 'cfop'],
-    ['neutrality', c.neutrality ?? 'fixed'],
-    ['searchDepth', c.searchDepth ?? 'normal'],
-    ['rouxRightBlock', c.rouxRightBlock ? '1' : '0'],
-    ['metric', (c.metric ?? 'HTM').toLowerCase()],
-    ['optimalMode', c.optimalMode ?? 'fast'],
-    ['llPlan', (c.llPlan ?? 'oll_pll').replace(/&/g, ' ')],
-    ['ollLooks', String(c.ollLooks ?? 1)],
-    ['pllLooks', String(c.pllLooks ?? 1)],
-    ['customChain', (c.customChain ?? '').replace(/&/g, ' ')],
-    ['zzCross', c.zzCross ? '1' : '0'],
-    ['rouxEolr', c.rouxEolr ? '1' : '0'],
-    ['stopAfter', (c.stopAfter ?? '').replace(/&/g, ' ')],
-    ['singleStage', (c.singleStage ?? '').replace(/&/g, ' ')],
-    ['bldM2Edges', c.bldM2Edges === false ? '0' : '1'],
-    ['timeLimitMs', String(c.timeLimitMs ?? 0)],
-    ['nodeLimit', String(c.nodeLimit ?? 0)],
-  ];
+  const puzzle = String(c.puzzle ?? '3x3');
+  let entries: [string, string][];
+  if (puzzle === '3x3') {
+    entries = [
+      ['puzzle', '3x3'],
+      ['method', String(c.method ?? 'cfop')],
+      ['neutrality', String(c.neutrality ?? 'fixed')],
+      ['searchDepth', String(c.searchDepth ?? 'normal')],
+      ['rouxRightBlock', c.rouxRightBlock ? '1' : '0'],
+      ['metric', String(c.metric ?? 'HTM').toLowerCase()],
+      ['optimalMode', String(c.optimalMode ?? 'fast')],
+      ['llPlan', sanitizeValue(c.llPlan, 'oll_pll')],
+      ['ollLooks', String(c.ollLooks ?? 1)],
+      ['pllLooks', String(c.pllLooks ?? 1)],
+      ['customChain', sanitizeValue(c.customChain, '')],
+      ['zzCross', c.zzCross ? '1' : '0'],
+      ['rouxEolr', c.rouxEolr ? '1' : '0'],
+      ['stopAfter', sanitizeValue(c.stopAfter, '')],
+      ['singleStage', sanitizeValue(c.singleStage, '')],
+      ['bldM2Edges', c.bldM2Edges === false ? '0' : '1'],
+      ['timeLimitMs', String(c.timeLimitMs ?? 0)],
+      ['nodeLimit', String(c.nodeLimit ?? 0)],
+    ];
+  } else {
+    entries = [['puzzle', puzzle]];
+    if (c.method) entries.push(['method', String(c.method)]);
+    entries.push(
+      ['stopAfter', sanitizeValue(c.stopAfter, '')],
+      ['singleStage', sanitizeValue(c.singleStage, '')],
+      ['metric', String(c.metric ?? 'HTM').toLowerCase()],
+      ['timeLimitMs', String(c.timeLimitMs ?? 0)],
+      ['nodeLimit', String(c.nodeLimit ?? 0)],
+    );
+  }
   return entries.map(([k, v]) => `${k}=${v}`).join('&');
 }
 
@@ -149,10 +193,10 @@ function runSlice(): void {
   }
 }
 
-function startSolve(facelets: string, config: Partial<SolveConfig>): void {
+function startSolve(state: string, config: Partial<SolveConfig>): void {
   if (!mod) return;
   abortActiveSilently();
-  const handle = withTwoStrings(facelets, configToText(config), (pf, pc) => mod!._cs_start(pf, pc));
+  const handle = withTwoStrings(state, configToText(config), (ps, pc) => mod!._cs_start(ps, pc));
   if (!handle) {
     const error = mod.UTF8ToString(mod._cs_last_error());
     post({ type: 'result', result: { ok: false, error, exitCode: 2 } as SolveResult });
@@ -160,23 +204,55 @@ function startSolve(facelets: string, config: Partial<SolveConfig>): void {
   }
   activeHandle = handle;
   running = true;
-  activeIsOptimal = config.method === 'optimal' || config.singleStage === 'optimal';
+  const puzzle = String(config.puzzle ?? '3x3');
+  activeIsOptimal =
+    puzzle === '3x3' && (config.method === 'optimal' || config.singleStage === 'optimal');
   lastProgressAt = 0;
   lastProgressKey = '';
   postProgress(true);
   sliceTimer = setTimeout(runSlice, 0);
 }
 
-function handleParse(kind: string, text: string): { ok: boolean; facelets?: string; error?: string } {
+function handleParse(
+  kind: string,
+  text: string,
+  puzzle: string,
+): { ok: boolean; state?: string; error?: string } {
   if (!mod) return { ok: false, error: 'WASM module is not loaded' };
-  const ok = withString(text, (ptr) => {
-    if (kind === 'facelets') {
-      return mod!._cs_parse_facelets(ptr, faceletBuf, 128, errBuf, 1024);
-    }
-    return mod!._cs_parse_scramble(ptr, faceletBuf, 128, errBuf, 1024);
-  });
+  let ok = 0;
+  if (puzzle === '3x3' && kind === 'scramble') {
+    ok = withString(text, (ptr) =>
+      mod!._cs_parse_scramble(ptr, stateBuf, STATE_BUF_CAP, errBuf, ERR_BUF_CAP),
+    );
+  } else if (puzzle === '3x3' && kind === 'facelets') {
+    ok = withString(text, (ptr) =>
+      mod!._cs_parse_facelets(ptr, stateBuf, STATE_BUF_CAP, errBuf, ERR_BUF_CAP),
+    );
+  } else {
+    ok = withTwoStrings(puzzle, text, (pp, pt) =>
+      mod!._cs_parse_puzzle_scramble(pp, pt, stateBuf, STATE_BUF_CAP, errBuf, ERR_BUF_CAP),
+    );
+  }
   if (!ok) return { ok: false, error: mod.UTF8ToString(errBuf) };
-  return { ok: true, facelets: mod.UTF8ToString(faceletBuf) };
+  return { ok: true, state: mod.UTF8ToString(stateBuf) };
+}
+
+function handleRandom(
+  puzzle: string,
+  length: number,
+): { ok: boolean; scramble?: string; state?: string; error?: string } {
+  if (!mod) return { ok: false, error: 'WASM module is not loaded' };
+  const len = length > 0 ? length : puzzle === 'sq1' ? 16 : 20;
+  const ok = withString(puzzle, (pp) =>
+    mod!._cs_random_scramble(pp, len, stateBuf, STATE_BUF_CAP, errBuf, ERR_BUF_CAP),
+  );
+  if (!ok) return { ok: false, error: mod.UTF8ToString(errBuf) };
+  const scramble = mod.UTF8ToString(stateBuf);
+  const parsed = handleParse('scramble', scramble, puzzle);
+  if (!parsed.ok || !parsed.state) {
+    return { ok: false, error: parsed.error ?? 'Could not parse generated scramble' };
+  }
+  return { ok: true, scramble, state: parsed.state };
 }
 
 async function init(): Promise<void> {
@@ -192,11 +268,12 @@ async function init(): Promise<void> {
       printErr: () => {},
     });
     mod = instance;
-    faceletBuf = mod._malloc(128);
-    errBuf = mod._malloc(1024);
+    stateBuf = mod._malloc(STATE_BUF_CAP);
+    errBuf = mod._malloc(ERR_BUF_CAP);
     const version = mod.UTF8ToString(mod._cs_version());
     const methods = JSON.parse(mod.UTF8ToString(mod._cs_describe_methods_json())) as MethodsRegistry;
-    post({ type: 'ready', version, methods });
+    const puzzles = JSON.parse(mod.UTF8ToString(mod._cs_puzzles_json())) as PuzzlesRegistry;
+    post({ type: 'ready', version, methods, puzzles });
   } catch (err) {
     post({ type: 'init-error', error: err instanceof Error ? err.message : String(err) });
   }
@@ -209,6 +286,13 @@ ctx.onmessage = (ev: MessageEvent) => {
       post({ type: 'parsed', requestId: msg.requestId, ok: false, error: 'Engine is still loading' });
     } else if (msg.type === 'plan') {
       post({ type: 'plan', requestId: msg.requestId, plan: { ok: false, error: 'Engine is still loading' } });
+    } else if (msg.type === 'random') {
+      post({
+        type: 'random',
+        requestId: msg.requestId,
+        ok: false,
+        error: 'Engine is still loading',
+      });
     } else if (msg.type === 'solve') {
       post({ type: 'result', result: { ok: false, error: 'Engine is still loading' } });
     }
@@ -217,18 +301,32 @@ ctx.onmessage = (ev: MessageEvent) => {
   try {
     switch (msg.type) {
       case 'parse': {
-        const res = handleParse(String(msg.kind ?? 'scramble'), String(msg.text ?? ''));
+        const res = handleParse(
+          String(msg.kind ?? 'scramble'),
+          String(msg.text ?? ''),
+          String(msg.puzzle ?? '3x3'),
+        );
         post({ type: 'parsed', requestId: msg.requestId, ...res });
+        break;
+      }
+      case 'random': {
+        const res = handleRandom(String(msg.puzzle ?? '3x3'), Number(msg.length ?? 0));
+        post({ type: 'random', requestId: msg.requestId, ...res });
         break;
       }
       case 'plan': {
         const cfgText = configToText((msg.config ?? {}) as Partial<SolveConfig>);
-        const plan = withString(cfgText, (ptr) => JSON.parse(mod!.UTF8ToString(mod!._cs_plan_json(ptr))) as PlanPreview);
+        const plan = withString(cfgText, (ptr) =>
+          JSON.parse(mod!.UTF8ToString(mod!._cs_plan_json(ptr))) as PlanPreview,
+        );
         post({ type: 'plan', requestId: msg.requestId, plan });
         break;
       }
       case 'solve': {
-        startSolve(String(msg.facelets ?? ''), (msg.config ?? {}) as Partial<SolveConfig>);
+        startSolve(
+          String(msg.state ?? msg.facelets ?? ''),
+          (msg.config ?? {}) as Partial<SolveConfig>,
+        );
         break;
       }
       case 'cancel': {

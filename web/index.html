@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#070b14" />
     <meta
       name="description"
-      content="Fast 3x3x3 cube solver with Optimal, CFOP, Roux, ZZ, Petrus and blindfolded methods. 3D cube input and playback, live engine progress."
+      content="Fast multi-puzzle solver with Optimal, CFOP, Roux, ZZ, Petrus, BLD and Square-1 methods. Interactive 3D views, state input, live engine progress and playback."
     />
-    <title>Cube Solver — 3×3×3 optimal, CFOP, Roux, ZZ, Petrus &amp; BLD</title>
+    <title>Cube Solver — 3×3×3 &amp; Square-1 methods, 3D playback</title>
   </head>
   <body>
     <div id="app">
@@ -23,7 +23,7 @@
           </span>
           <span class="brand-text">
             <strong>Cube Solver</strong>
-            <small>3×3×3 · C++ core in WebAssembly</small>
+            <small>3×3×3 · Square-1 · C++ core in WebAssembly</small>
           </span>
         </a>
         <div class="topbar-right">
@@ -36,6 +36,20 @@
           </a>
         </div>
       </header>
+
+      <section class="puzzle-bar panel" aria-label="Puzzle selection">
+        <div class="puzzle-bar-main">
+          <label class="option-label" for="puzzleSelect">Puzzle</label>
+          <select id="puzzleSelect" class="puzzle-select" aria-label="Puzzle">
+            <option value="3x3">3×3×3</option>
+          </select>
+          <span id="puzzleStatusBadge" class="mode-badge">Implemented</span>
+        </div>
+        <div class="puzzle-bar-meta">
+          <span id="puzzleMeta">Registry loading…</span>
+        </div>
+        <p id="puzzlePlanned" class="puzzle-planned hidden"></p>
+      </section>
 
       <main class="layout">
         <!-- ============================= 3D CUBE PANEL ============================= -->
@@ -127,8 +141,8 @@
 
             <details class="facelet-details">
               <summary>
-                Facelet input
-                <span class="summary-hint">54 characters · secondary input</span>
+                <span id="stateInputLabel">Facelet input</span>
+                <span id="stateInputHint" class="summary-hint">54 characters · secondary input</span>
               </summary>
               <textarea id="faceletInput" rows="3" spellcheck="false" autocomplete="off" aria-label="Facelet string"></textarea>
               <div class="facelet-actions">
@@ -136,7 +150,7 @@
                 <button id="copyFaceletBtn" class="btn ghost small" type="button">Copy</button>
                 <span id="faceletError" class="field-error" role="alert"></span>
               </div>
-              <p class="field-help">Order: 9 stickers each of U, R, F, D, L, B (row-major from the standard net). Centre stickers stay fixed.</p>
+              <p id="stateInputHelp" class="field-help">Order: 9 stickers each of U, R, F, D, L, B (row-major from the standard net). Centre stickers stay fixed.</p>
             </details>
           </div>
         </section>
@@ -379,8 +393,8 @@
             <div id="resultEmpty" class="result-empty">
               <div class="result-empty-icon" aria-hidden="true">✓</div>
               <div>
-                <strong>Your verified solution will appear here.</strong>
-                <p>Every stage is checked against physical cube state before a solution is reported. Stage cards include algorithms, case names, fallbacks and playback.</p>
+                <strong id="resultEmptyTitle">Your verified 3×3×3 solution will appear here.</strong>
+                <p id="resultEmptyCopy">Every stage is checked against physical cube state before a solution is reported. Stage cards include algorithms, case names, fallbacks and playback.</p>
               </div>
             </div>
             <div id="resultContent" class="hidden"></div>
@@ -393,7 +407,8 @@
         <span>
           MIT license · algorithm tables from
           <a href="https://github.com/tao-yu/Alg-Trainer" target="_blank" rel="noreferrer">Tao Yu's Alg-Trainer</a>
-          (MIT, verified against this engine) · <a href="https://github.com/micpilar/cube-solver" target="_blank" rel="noreferrer">source</a>
+          (MIT, verified against this engine) · Square-1 macros re-expressed and verified in-repo ·
+          <a href="https://github.com/micpilar/cube-solver" target="_blank" rel="noreferrer">source</a>
         </span>
       </footer>
     </div>

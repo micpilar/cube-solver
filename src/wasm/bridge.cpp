@@ -5,6 +5,7 @@
 
 #include "cube/pipeline.hpp"
 #include "cube/report.hpp"
+#include "cube/puzzle.hpp"
 #include "cube/cube.hpp"
 
 #include <algorithm>
@@ -27,9 +28,14 @@ using namespace cube;
 namespace {
 
 struct ActiveSession {
-    std::unique_ptr<SolveSession> session;
+    bool cube3 = true;
+    std::unique_ptr<SolveSession> legacy;
     Cube input;
     PlanConfig cfg;
+    std::unique_ptr<PuzzleSession> generic;
+    PuzzleRunConfig genericCfg;
+    PuzzlePlanInfo genericPlan;
+    std::string puzzleId;
 };
 
 std::vector<std::unique_ptr<ActiveSession>> g_sessions;
@@ -117,7 +123,9 @@ bool parseConfig(const char* text, PlanConfig& cfg, std::string& err) {
         std::string key = lowerCopy(pair.substr(0, eq));
         std::string val = pair.substr(eq + 1);
         std::string low = lowerCopy(val);
-        if (key == "method") {
+        if (key == "puzzle" || key == "size") {
+            // Selection is validated through the puzzle registry before this.
+        } else if (key == "method") {
             if (!parseMethodName(val, cfg.method)) {
                 err = "unknown method '" + val + "'";
                 return false;
@@ -177,6 +185,110 @@ bool parseConfig(const char* text, PlanConfig& cfg, std::string& err) {
     return true;
 }
 
+bool splitConfigPairs(const char* text, std::vector<std::pair<std::string, std::string>>& pairs,
+                      std::string& err) {
+    pairs.clear();
+    if (!text) return true;
+    std::string s(text);
+    size_t pos = 0;
+    while (pos < s.size()) {
+        size_t amp = s.find('&', pos);
+        if (amp == std::string::npos) amp = s.size();
+        std::string pair = s.substr(pos, amp - pos);
+        pos = amp + 1;
+        if (pair.empty()) continue;
+        size_t eq = pair.find('=');
+        if (eq == std::string::npos) {
+            err = "invalid config entry '" + pair + "'";
+            return false;
+        }
+        pairs.emplace_back(lowerCopy(pair.substr(0, eq)), pair.substr(eq + 1));
+    }
+    return true;
+}
+
+bool resolveConfigPuzzle(const char* text, PuzzleResolution& res,
+                         std::vector<std::pair<std::string, std::string>>& pairs,
+                         std::string& err) {
+    if (!splitConfigPairs(text, pairs, err)) return false;
+    std::string puzzleName = "3x3";
+    uint64_t explicitSize = 0;
+    bool haveSize = false;
+    for (const auto& kv : pairs) {
+        if (kv.first == "puzzle") puzzleName = kv.second;
+        else if (kv.first == "size") {
+            if (!parseU64(kv.second, explicitSize)) {
+                err = "invalid size '" + kv.second + "'";
+                return false;
+            }
+            haveSize = true;
+        }
+    }
+    if (!resolvePuzzle(puzzleName, haveSize ? explicitSize : 0, res, &err)) return false;
+    if (!res.descriptor->implemented) {
+        err = "puzzle '" + res.descriptor->id + "' is not implemented yet";
+        return false;
+    }
+    return true;
+}
+
+bool parseGenericConfig(const std::vector<std::pair<std::string, std::string>>& pairs,
+                        const PuzzleResolution& res, PuzzleRunConfig& cfg, std::string& err) {
+    cfg = PuzzleRunConfig{};
+    const PuzzleDescriptor& pd = *res.descriptor;
+    bool haveMethod = false;
+    for (const auto& kv : pairs) {
+        const std::string& key = kv.first;
+        std::string val = kv.second;
+        if (key == "puzzle" || key == "size") {
+            continue;
+        } else if (key == "method") {
+            const PuzzleMethodDescriptor* md = findMethodDescriptor(pd, val);
+            if (!md) {
+                err = "unknown method '" + val + "' for " + pd.name;
+                return false;
+            }
+            if (!md->implemented) {
+                err = "method '" + md->id + "' is not implemented yet for " + pd.name;
+                return false;
+            }
+            cfg.method = md->id;
+            haveMethod = true;
+        } else if (key == "stopafter") {
+            cfg.stopAfter = val;
+        } else if (key == "singlestage") {
+            cfg.singleStage = val;
+        } else if (key == "timelimitms") {
+            if (!parseU64(val, cfg.timeLimitMs)) { err = "invalid timeLimitMs"; return false; }
+        } else if (key == "nodelimit") {
+            if (!parseU64(val, cfg.nodeLimit)) { err = "invalid nodeLimit"; return false; }
+        } else if (key == "metric") {
+            std::string low = lowerCopy(val);
+            if (low != "htm" && low != "qtm") {
+                err = "unknown metric '" + val + "' (use htm or qtm)";
+                return false;
+            }
+            cfg.options["metric"] = low;
+        } else {
+            err = "unknown config key '" + key + "' for " + pd.name;
+            return false;
+        }
+    }
+    if (!haveMethod) {
+        for (const auto& md : pd.methods) {
+            if (md.implemented) {
+                cfg.method = md.id;
+                break;
+            }
+        }
+        if (cfg.method.empty()) {
+            err = "puzzle '" + pd.id + "' has no implemented methods yet";
+            return false;
+        }
+    }
+    return true;
+}
+
 ActiveSession* active(int handle) {
     int idx = handle - 1;
     if (idx < 0 || idx >= static_cast<int>(g_sessions.size())) return nullptr;
@@ -221,13 +333,38 @@ CS_EXPORT const char* cs_describe_methods_json() {
     return json.c_str();
 }
 
+CS_EXPORT const char* cs_puzzles_json() {
+    static const std::string json = puzzlesJson();
+    return json.c_str();
+}
+
 CS_EXPORT const char* cs_last_error() { return g_lastError.c_str(); }
 
 // Validates a config and returns the resolved plan (stage ids/names), available
 // stop-after choices and compatibility errors as JSON.
 CS_EXPORT const char* cs_plan_json(const char* configText) {
-    PlanConfig cfg;
+    PuzzleResolution pres;
+    std::vector<std::pair<std::string, std::string>> pairs;
     std::string err;
+    if (!resolveConfigPuzzle(configText, pres, pairs, err)) {
+        g_tmp = std::string("{\"ok\":false,\"error\":") + jsonString(err) + "}";
+        return g_tmp.c_str();
+    }
+    if (pres.descriptor->id != "3x3") {
+        PuzzleRunConfig gcfg;
+        if (!parseGenericConfig(pairs, pres, gcfg, err)) {
+            g_tmp = std::string("{\"ok\":false,\"error\":") + jsonString(err) + "}";
+            return g_tmp.c_str();
+        }
+        PuzzlePlanInfo gplan;
+        if (!buildPuzzlePlan(pres.descriptor->id, gcfg, gplan, &err)) {
+            g_tmp = std::string("{\"ok\":false,\"error\":") + jsonString(err) + "}";
+            return g_tmp.c_str();
+        }
+        g_tmp = puzzlePlanToJson(gplan);
+        return g_tmp.c_str();
+    }
+    PlanConfig cfg;
     if (!parseConfig(configText, cfg, err)) {
         g_tmp = std::string("{\"ok\":false,\"error\":") + jsonString(err) + "}";
         return g_tmp.c_str();
@@ -312,6 +449,44 @@ CS_EXPORT int cs_parse_scramble(const char* text, char* outFacelets, int outCap,
     return 1;
 }
 
+// Parses a scramble (or canonical state) for any implemented puzzle and
+// writes its canonical state string. Empty text means solved.
+CS_EXPORT int cs_parse_puzzle_scramble(const char* puzzle, const char* text, char* outState,
+                                       int outCap, char* err, int errCap) {
+    std::string pid = puzzle ? trimCopy(puzzle) : std::string();
+    if (pid.empty()) pid = "3x3";
+    std::string raw = text ? std::string(text) : std::string();
+    std::string canonical, perr;
+    if (!parsePuzzleInput(pid, raw, true, canonical, &perr, nullptr)) {
+        g_lastError = perr;
+        setError(err, errCap, perr);
+        return 0;
+    }
+    if (!copyResult(outState, outCap, canonical, err, errCap)) {
+        g_lastError = "output buffer too small";
+        return 0;
+    }
+    return 1;
+}
+
+// Generates a random scramble in the puzzle's notation.
+CS_EXPORT int cs_random_scramble(const char* puzzle, int length, char* out, int outCap,
+                                 char* err, int errCap) {
+    std::string pid = puzzle ? trimCopy(puzzle) : std::string();
+    if (pid.empty()) pid = "3x3";
+    std::string scramble, perr;
+    if (!randomPuzzleScramble(pid, length, scramble, &perr)) {
+        g_lastError = perr;
+        setError(err, errCap, perr);
+        return 0;
+    }
+    if (!copyResult(out, outCap, scramble, err, errCap)) {
+        g_lastError = "output buffer too small";
+        return 0;
+    }
+    return 1;
+}
+
 // Validates a 54-character facelet string and writes the normalized uppercase
 // URFDLB string. Returns 1 on success, 0 on error.
 CS_EXPORT int cs_parse_facelets(const char* text, char* outFacelets, int outCap, char* err, int errCap) {
@@ -333,26 +508,62 @@ CS_EXPORT int cs_parse_facelets(const char* text, char* outFacelets, int outCap,
 // Starts a solve from a canonical 54-char facelet string and a '&'-separated
 // key=value config string. Returns a positive handle or 0 on error.
 CS_EXPORT int cs_start(const char* facelets, const char* configText) {
-    Cube cube;
-    std::string perr;
-    if (!parseFaceletsStrict(facelets ? std::string(facelets) : std::string(), cube, perr, nullptr)) {
-        g_lastError = perr;
-        return 0;
-    }
-    PlanConfig cfg;
-    std::string cerr;
-    if (!parseConfig(configText, cfg, cerr)) {
-        g_lastError = cerr;
+    PuzzleResolution pres;
+    std::vector<std::pair<std::string, std::string>> pairs;
+    std::string err;
+    if (!resolveConfigPuzzle(configText, pres, pairs, err)) {
+        g_lastError = err;
         return 0;
     }
     auto slot = std::make_unique<ActiveSession>();
-    slot->session = std::make_unique<SolveSession>();
-    slot->input = cube;
-    slot->cfg = cfg;
-    // State the callback-free progress path; the worker polls after each slice.
-    if (!slot->session->start(cube, cfg, &perr)) {
-        g_lastError = perr;
-        return 0;
+    if (pres.descriptor->id != "3x3") {
+        PuzzleRunConfig gcfg;
+        if (!parseGenericConfig(pairs, pres, gcfg, err)) {
+            g_lastError = err;
+            return 0;
+        }
+        std::string canonical;
+        std::string perr;
+        std::string raw = facelets ? std::string(facelets) : std::string();
+        if (!parsePuzzleInput(pres.descriptor->id, raw, false, canonical, &perr, nullptr)) {
+            g_lastError = perr;
+            return 0;
+        }
+        slot->cube3 = false;
+        slot->puzzleId = pres.descriptor->id;
+        slot->genericCfg = gcfg;
+        slot->generic = createPuzzleSession(pres.descriptor->id, &perr);
+        if (!slot->generic) {
+            g_lastError = perr;
+            return 0;
+        }
+        if (!slot->generic->start(canonical, gcfg, &perr)) {
+            g_lastError = perr;
+            return 0;
+        }
+        slot->genericPlan = slot->generic->plan();
+    } else {
+        Cube cube;
+        std::string perr;
+        if (!parseFaceletsStrict(facelets ? std::string(facelets) : std::string(), cube, perr, nullptr)) {
+            g_lastError = perr;
+            return 0;
+        }
+        PlanConfig cfg;
+        if (!parseConfig(configText, cfg, err)) {
+            g_lastError = err;
+            return 0;
+        }
+        slot->cube3 = true;
+        slot->puzzleId = "3x3";
+        slot->legacy = std::make_unique<SolveSession>();
+        slot->input = cube;
+        slot->cfg = cfg;
+        // State the callback-free progress path; the worker polls after each slice.
+        if (!slot->legacy->start(cube, cfg, &perr)) {
+            g_lastError = perr;
+            return 0;
+        }
     }
     int handle = 0;
     for (size_t i = 0; i < g_sessions.size(); ++i) {
@@ -374,13 +585,15 @@ CS_EXPORT int cs_step(int handle, unsigned int workBudget) {
     ActiveSession* a = active(handle);
     if (!a) return 3;
     uint64_t budget = workBudget ? static_cast<uint64_t>(workBudget) : 1ull;
-    SolveStatus st = a->session->step(budget);
+    SolveStatus st = a->cube3 ? a->legacy->step(budget) : a->generic->step(budget);
     return static_cast<int>(st);
 }
 
 CS_EXPORT void cs_cancel(int handle) {
     ActiveSession* a = active(handle);
-    if (a) a->session->cancel();
+    if (!a) return;
+    if (a->cube3) a->legacy->cancel();
+    else a->generic->cancel();
 }
 
 CS_EXPORT void cs_free(int handle) {
@@ -394,7 +607,8 @@ CS_EXPORT const char* cs_progress_json(int handle) {
         g_lastError = "invalid session handle";
         return "{}";
     }
-    g_tmp = progressToJson(a->session->progress());
+    if (a->cube3) g_tmp = progressToJson(a->legacy->progress());
+    else g_tmp = progressToJson(a->generic->progress());
     return g_tmp.c_str();
 }
 
@@ -404,23 +618,40 @@ CS_EXPORT const char* cs_result_json(int handle) {
         g_lastError = "invalid session handle";
         return "{}";
     }
-    const SolveSession& s = *a->session;
     const std::string* err = nullptr;
     std::string errMsg;
     int code = 0;
-    SolveStatus finalStatus = a->session->step(0); // no-op unless not started; finished returns cached
-    if (finalStatus == SolveStatus::Done) {
-        code = 0;
-    } else if (finalStatus == SolveStatus::Cancelled) {
-        errMsg = "cancelled";
-        err = &errMsg;
-        code = 4;
+    if (a->cube3) {
+        const SolveSession& s = *a->legacy;
+        SolveStatus finalStatus = a->legacy->step(0); // no-op unless not started; finished returns cached
+        if (finalStatus == SolveStatus::Done) {
+            code = 0;
+        } else if (finalStatus == SolveStatus::Cancelled) {
+            errMsg = "cancelled";
+            err = &errMsg;
+            code = 4;
+        } else {
+            errMsg = s.error().empty() ? "solve failed" : s.error();
+            err = &errMsg;
+            code = 4;
+        }
+        g_tmp = solutionToJson(a->input, s, a->cfg, err, code);
     } else {
-        errMsg = s.error().empty() ? "solve failed" : s.error();
-        err = &errMsg;
-        code = 4;
+        const PuzzleSession& s = *a->generic;
+        SolveStatus finalStatus = a->generic->step(0);
+        if (finalStatus == SolveStatus::Done) {
+            code = 0;
+        } else if (finalStatus == SolveStatus::Cancelled) {
+            errMsg = "cancelled";
+            err = &errMsg;
+            code = 4;
+        } else {
+            errMsg = s.error().empty() ? "solve failed" : s.error();
+            err = &errMsg;
+            code = 4;
+        }
+        g_tmp = puzzleResultToJson(s.result(), a->genericPlan, a->genericCfg, a->puzzleId, err, code);
     }
-    g_tmp = solutionToJson(a->input, s, a->cfg, err, code);
     return g_tmp.c_str();
 }
 

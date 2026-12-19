@@ -22,6 +22,10 @@ add_library(cube_core STATIC
   src/solvers/bld.cpp
   src/solvers/pipeline.cpp
   src/solvers/report.cpp
+  src/solvers/puzzle_session.cpp
+  src/core/puzzle_registry.cpp
+  src/sq1/sq1.cpp
+  src/sq1/sq1_solver.cpp
   src/generated/algs_data.cpp
   src/generated/zz_f2l_data.cpp
 )
@@ -70,6 +74,15 @@ if(CUBE_BUILD_TESTS)
   target_link_libraries(pipeline_tests PRIVATE cube_core)
   target_compile_options(pipeline_tests PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME pipeline_tests COMMAND pipeline_tests)
+  add_executable(puzzle_tests tests/test_puzzle.cpp)
+  target_link_libraries(puzzle_tests PRIVATE cube_core)
+  target_compile_options(puzzle_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME puzzle_tests COMMAND puzzle_tests)
+
+  add_executable(sq1_tests tests/test_sq1.cpp)
+  target_link_libraries(sq1_tests PRIVATE cube_core)
+  target_compile_options(sq1_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME sq1_tests COMMAND sq1_tests)
 
   if(CUBE_BUILD_CLI)
     add_test(NAME cli_tests COMMAND bash ${CMAKE_SOURCE_DIR}/tests/test_cli.sh $<TARGET_FILE:cube-solver>)

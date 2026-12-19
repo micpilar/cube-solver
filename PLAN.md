@@ -256,6 +256,13 @@ only checked off after its tests pass.
       candidate monotonicity/verification, CLI JSON/aliases/errors, WASM smoke,
       Playwright UI checks, soak white-frame goals.
 
+## Multi-puzzle extension
+
+The ongoing multi-puzzle extension (Square-1 implemented; 2×2, 4×4, NxN,
+Skewb, Clock, Megaminx, Pyraminx and FTO planned) is tracked incrementally in
+`MULTI_PUZZLE_PLAN.md`. Existing 3×3 behaviour, methods, notation, JSON output
+and web flows remain unchanged.
+
 ## Definition of done
 
 - [x] CLI binary built; every listed method and stop point works; verified randomized

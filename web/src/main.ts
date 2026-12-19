@@ -4,11 +4,12 @@ import {
   FACELET_DEFS,
   SOLVED_FACELETS,
   applyMove,
-  applyTokens,
   parseAlgString,
-  randomScramble,
   setFaceletColor,
 } from './cubeMoves';
+import type { PuzzleView } from './puzzleView';
+import { applySq1Token, parseSq1Alg, SOLVED_SQ1_STATE } from './sq1Moves';
+import { Square1View } from './sq1View';
 import { renderFailureResult, renderResult } from './results';
 import type {
   MethodId,
@@ -17,6 +18,10 @@ import type {
   PlanPreview,
   PlanStageInfo,
   ProgressEvent,
+  PuzzleDescriptor,
+  PuzzleMethodDescriptor,
+  PuzzlesRegistry,
+  RandomScrambleResponse,
   SolveConfig,
   SolveResult,
   SearchDepth,
@@ -104,6 +109,28 @@ const METHOD_META: Record<MethodId, MethodMeta> = {
   },
 };
 
+interface Sq1MethodMeta {
+  tag: string;
+  glyph: string;
+  glyphBg: string;
+  glyphFg: string;
+}
+
+const SQ1_METHOD_META: Record<string, Sq1MethodMeta> = {
+  vandenbergh: {
+    tag: 'Cubeshape · CO/EO · CP/EP',
+    glyph: 'V',
+    glyphBg: 'rgba(94, 234, 212, 0.17)',
+    glyphFg: '#99f6e4',
+  },
+  lin: {
+    tag: 'Cubeshape · OBL · PBL',
+    glyph: 'L',
+    glyphBg: 'rgba(129, 140, 248, 0.2)',
+    glyphFg: '#c7d2fe',
+  },
+};
+
 const SINGLE_STAGE_GROUPS: { label: string; ids: string[] }[] = [
   {
     label: 'CFOP · slots & last layer',
@@ -134,7 +161,7 @@ interface PlaybackStageRange {
 
 interface ParseResponse {
   ok: boolean;
-  facelets?: string;
+  state?: string;
   error?: string;
 }
 
@@ -144,14 +171,32 @@ interface WorkerPlanMessage {
   plan: PlanPreview;
 }
 
-let cube3d: Cube3D;
+interface InputRowInfo {
+  text: string;
+  kind: InputRowKind;
+  meta: string;
+}
+
+interface PuzzleUiSnapshot {
+  method: string;
+  inputState: string;
+  scrambleText: string;
+  singleStage: string;
+  stopAfter: string;
+  inputRowInfo: InputRowInfo;
+  validity: Validity;
+}
+
+let view: PuzzleView;
 let worker: Worker;
 
 let engineReady = false;
 let methodsRegistry: MethodsRegistry | null = null;
+let puzzlesRegistry: PuzzlesRegistry | null = null;
+let currentPuzzleId = '3x3';
 
 const state = {
-  method: 'cfop' as MethodId,
+  method: 'cfop' as string,
   neutrality: 'fixed' as Neutrality,
   searchDepth: 'normal' as SearchDepth,
   rouxRightBlock: false,
@@ -168,10 +213,35 @@ const state = {
   bldM2Edges: true,
 };
 
-let inputFacelets = SOLVED_FACELETS;
-let currentFacelets = SOLVED_FACELETS;
+const puzzleUiSnapshots = new Map<string, PuzzleUiSnapshot>();
+
+function defaultPuzzleSnapshot(puzzleId: string): PuzzleUiSnapshot {
+  if (puzzleId === 'sq1') {
+    return {
+      method: 'vandenbergh',
+      inputState: SOLVED_SQ1_STATE,
+      scrambleText: '',
+      singleStage: '',
+      stopAfter: '',
+      inputRowInfo: { text: 'Solved Square-1 — ready as input', kind: 'solved', meta: '' },
+      validity: { state: 'valid' },
+    };
+  }
+  return {
+    method: 'cfop',
+    inputState: SOLVED_FACELETS,
+    scrambleText: '',
+    singleStage: '',
+    stopAfter: '',
+    inputRowInfo: { text: 'Solved cube — ready as input', kind: 'solved', meta: '' },
+    validity: { state: 'valid' },
+  };
+}
+
+let inputState = SOLVED_FACELETS;
+let currentState = SOLVED_FACELETS;
 let inputValidity: Validity = { state: 'valid' };
-let inputRowInfo: { text: string; kind: InputRowKind; meta: string } = {
+let inputRowInfo: InputRowInfo = {
   text: 'Solved cube — ready as input',
   kind: 'solved',
   meta: '',
@@ -185,7 +255,8 @@ let planOk = false;
 let planRequestSeq = 0;
 let latestPlanRequestId = 0;
 
-let solveInputFacelets = SOLVED_FACELETS;
+let solveInputState = SOLVED_FACELETS;
+let solvePuzzleId = '3x3';
 let isSolving = false;
 let solveStartPerf = 0;
 let elapsedTimerId: number | null = null;
@@ -197,18 +268,88 @@ let tablesKnownReady = false;
 let currentResult: SolveResult | null = null;
 let playbackMoves: string[] = [];
 let playbackStageRanges: PlaybackStageRange[] = [];
+let playbackPuzzleId = '3x3';
 let playbackIndex = 0;
 let playbackPlaying = false;
 let playbackRunToken = 0;
 
 let parseSeq = 0;
 const pendingParse = new Map<number, (res: ParseResponse) => void>();
+let randomSeq = 0;
+const pendingRandom = new Map<number, (res: RandomScrambleResponse) => void>();
+
+// ---------------------------------------------------------------------------
+// Puzzle registry helpers
+
+function isThreeByThree(): boolean {
+  return currentPuzzleId === '3x3';
+}
+
+function puzzleDescriptor(id: string): PuzzleDescriptor | null {
+  return puzzlesRegistry?.puzzles.find((p) => p.id === id) ?? null;
+}
+
+function currentPuzzleDescriptor(): PuzzleDescriptor | null {
+  return puzzleDescriptor(currentPuzzleId);
+}
+
+function currentMethodDescriptors(): PuzzleMethodDescriptor[] {
+  const desc = currentPuzzleDescriptor();
+  if (desc) return desc.methods;
+  if (currentPuzzleId === '3x3') {
+    return METHOD_ORDER.map((id) => ({
+      id,
+      name: METHOD_META[id].name,
+      description: METHOD_META[id].blurb,
+      aliases: [],
+      beta: false,
+      implemented: true,
+      stages: [],
+      stopAfter: [],
+      options: [],
+    }));
+  }
+  return [];
+}
+
+function currentMethodDescriptor(id = state.method): PuzzleMethodDescriptor | null {
+  return currentMethodDescriptors().find((m) => m.id === id) ?? null;
+}
+
+function solvedStateForPuzzle(puzzleId: string): string {
+  return puzzleId === 'sq1' ? SOLVED_SQ1_STATE : SOLVED_FACELETS;
+}
+
+function solvedStatusText(puzzleId: string): string {
+  return puzzleId === 'sq1' ? 'Solved Square-1 — ready as input' : 'Solved cube — ready as input';
+}
+
+function parsePuzzleAlg(puzzleId: string, alg: string): string[] {
+  return puzzleId === 'sq1' ? parseSq1Alg(alg) : parseAlgString(alg);
+}
+
+function applyPuzzleToken(puzzleId: string, stateText: string, token: string): string {
+  return puzzleId === 'sq1' ? applySq1Token(stateText, token) : applyMove(stateText, token);
+}
+
+function puzzleTokenCount(puzzleId: string, text: string): number {
+  if (!text.trim()) return 0;
+  if (puzzleId === 'sq1') {
+    try {
+      return parseSq1Alg(text).length;
+    } catch {
+      return 0;
+    }
+  }
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
 
 // ---------------------------------------------------------------------------
 // Config helpers
 
 function getConfig(): SolveConfig {
   return {
+    puzzle: currentPuzzleId,
     method: state.method,
     neutrality: state.neutrality,
     searchDepth: state.searchDepth,
@@ -237,11 +378,18 @@ function stageNameForId(id?: string): string {
   if (choice) return choice.name;
   const single = methodsRegistry?.singleStages.find((s) => s.id === id);
   if (single) return single.name;
+  for (const md of currentMethodDescriptors()) {
+    const stage = md.stages.find((s) => s.id === id);
+    if (stage) return stage.name;
+  }
   return id;
 }
 
 function methodNameForId(id?: string): string {
   if (!id) return 'Solver';
+  if (isThreeByThree() && id in METHOD_META) return METHOD_META[id as MethodId].name;
+  const md = currentMethodDescriptors().find((m) => m.id === id);
+  if (md) return md.name;
   if (id in METHOD_META) return METHOD_META[id as MethodId].name;
   return capitalize(id);
 }
@@ -249,7 +397,11 @@ function methodNameForId(id?: string): string {
 // ---------------------------------------------------------------------------
 // Worker protocol
 
-function parseWithWorker(kind: 'scramble' | 'facelets', text: string): Promise<ParseResponse> {
+function parseWithWorker(
+  kind: 'scramble' | 'facelets',
+  text: string,
+  puzzle = currentPuzzleId,
+): Promise<ParseResponse> {
   return new Promise((resolve) => {
     if (!engineReady || !worker) {
       resolve({ ok: false, error: 'Engine is still loading' });
@@ -257,7 +409,19 @@ function parseWithWorker(kind: 'scramble' | 'facelets', text: string): Promise<P
     }
     const requestId = ++parseSeq;
     pendingParse.set(requestId, resolve);
-    worker.postMessage({ type: 'parse', requestId, kind, text });
+    worker.postMessage({ type: 'parse', requestId, kind, text, puzzle });
+  });
+}
+
+function randomScrambleWithWorker(puzzle = currentPuzzleId): Promise<RandomScrambleResponse> {
+  return new Promise((resolve) => {
+    if (!engineReady || !worker) {
+      resolve({ ok: false, error: 'Engine is still loading' });
+      return;
+    }
+    const requestId = ++randomSeq;
+    pendingRandom.set(requestId, resolve);
+    worker.postMessage({ type: 'random', requestId, puzzle, length: 0 });
   });
 }
 
@@ -272,7 +436,11 @@ function handleWorkerMessage(ev: MessageEvent): void {
   const msg = ev.data as Record<string, unknown>;
   switch (msg.type) {
     case 'ready':
-      onEngineReady(String(msg.version ?? '?'), msg.methods as MethodsRegistry);
+      onEngineReady(
+        String(msg.version ?? '?'),
+        msg.methods as MethodsRegistry,
+        msg.puzzles as PuzzlesRegistry,
+      );
       break;
     case 'init-error':
       onEngineError(String(msg.error ?? 'Engine failed to load'));
@@ -283,7 +451,19 @@ function handleWorkerMessage(ev: MessageEvent): void {
       pendingParse.delete(id);
       cb?.({
         ok: Boolean(msg.ok),
-        facelets: typeof msg.facelets === 'string' ? msg.facelets : undefined,
+        state: typeof msg.state === 'string' ? msg.state : undefined,
+        error: typeof msg.error === 'string' ? msg.error : undefined,
+      });
+      break;
+    }
+    case 'random': {
+      const id = Number(msg.requestId);
+      const cb = pendingRandom.get(id);
+      pendingRandom.delete(id);
+      cb?.({
+        ok: Boolean(msg.ok),
+        scramble: typeof msg.scramble === 'string' ? msg.scramble : undefined,
+        state: typeof msg.state === 'string' ? msg.state : undefined,
         error: typeof msg.error === 'string' ? msg.error : undefined,
       });
       break;
@@ -308,13 +488,20 @@ function handleWorkerMessage(ev: MessageEvent): void {
   }
 }
 
-function onEngineReady(version: string, registry: MethodsRegistry): void {
+function onEngineReady(
+  version: string,
+  registry: MethodsRegistry,
+  puzzles: PuzzlesRegistry,
+): void {
   engineReady = true;
   methodsRegistry = registry;
+  puzzlesRegistry = puzzles;
   const pill = byId<HTMLSpanElement>('engineStatus');
   pill.classList.remove('loading', 'error');
   pill.classList.add('ready');
   byId<HTMLSpanElement>('engineStatusText').textContent = `Engine ready · v${version}`;
+  populatePuzzleSelect();
+  applyPuzzleChrome();
   renderMethodTabs();
   populateSingleStageSelect();
   syncOptionVisibility();
@@ -330,6 +517,10 @@ function onEngineError(message: string): void {
   pill.classList.add('error');
   byId<HTMLSpanElement>('engineStatusText').textContent = 'Engine failed to load';
   planOk = false;
+  pendingParse.forEach((cb) => cb({ ok: false, error: message }));
+  pendingParse.clear();
+  pendingRandom.forEach((cb) => cb({ ok: false, error: message }));
+  pendingRandom.clear();
   const planError = byId<HTMLParagraphElement>('planError');
   planError.textContent = `Could not load the WebAssembly engine: ${message}`;
   planError.classList.remove('hidden');
@@ -371,34 +562,268 @@ function onPlanReply(requestId: number, plan: PlanPreview): void {
 }
 
 // ---------------------------------------------------------------------------
+// Puzzle selection and per-puzzle views
+
+function populatePuzzleSelect(): void {
+  const select = byId<HTMLSelectElement>('puzzleSelect');
+  select.innerHTML = '';
+  if (!puzzlesRegistry) {
+    const opt = el('option');
+    opt.value = '3x3';
+    opt.textContent = '3x3x3';
+    select.appendChild(opt);
+    select.disabled = true;
+    return;
+  }
+  for (const p of puzzlesRegistry.puzzles) {
+    const opt = el('option');
+    opt.value = p.id;
+    const methods = p.methods.map((m) => (m.beta ? `${m.name} (beta)` : m.name)).join(', ');
+    if (p.implemented) {
+      opt.textContent = p.name;
+      opt.title = `${p.name} · implemented`;
+    } else {
+      const status = capitalize(p.status);
+      opt.textContent = `${p.name} — ${status}${methods ? ` · ${methods}` : ''}`;
+      opt.title = `${p.name} · ${status}${methods ? `: ${methods}` : ''}`;
+    }
+    opt.disabled = !p.implemented;
+    opt.dataset.status = p.status;
+    select.appendChild(opt);
+  }
+  if (!puzzlesRegistry.puzzles.some((p) => p.id === currentPuzzleId && p.implemented)) {
+    const first = puzzlesRegistry.puzzles.find((p) => p.implemented);
+    if (first) currentPuzzleId = first.id;
+  }
+  select.value = currentPuzzleId;
+  select.disabled = false;
+}
+
+function applyPuzzleChrome(): void {
+  const desc = currentPuzzleDescriptor();
+  const is3 = isThreeByThree();
+  const isSq1 = currentPuzzleId === 'sq1';
+  byId<HTMLHeadingElement>('cubeHeading').textContent = isSq1
+    ? 'Interactive Square-1'
+    : is3
+      ? 'Interactive cube'
+      : desc?.name ?? 'Interactive puzzle';
+  byId<HTMLSpanElement>('stateInputLabel').textContent = is3 ? 'Facelet input' : 'State input';
+  byId<HTMLSpanElement>('stateInputHint').textContent = is3
+    ? '54 characters · secondary input'
+    : isSq1
+      ? '25 characters · canonical state'
+      : 'secondary input';
+  byId<HTMLButtonElement>('applyFaceletBtn').textContent = is3 ? 'Apply facelets' : 'Apply state';
+  const ta = byId<HTMLTextAreaElement>('faceletInput');
+  ta.setAttribute('aria-label', is3 ? 'Facelet string' : 'Canonical state string');
+  byId<HTMLParagraphElement>('stateInputHelp').textContent = is3
+    ? 'Order: 9 stickers each of U, R, F, D, L, B (row-major from the standard net). Centre stickers stay fixed.'
+    : isSq1
+      ? '24 lowercase hex slot digits (top 0–11, bottom 12–23) followed by slice bit 1 (solved slice) or 0 (flipped). Scramble or canonical state input is accepted.'
+      : desc?.stateFormat ?? 'Canonical state input.';
+  const scramble = byId<HTMLInputElement>('scrambleInput');
+  scramble.placeholder = isSq1
+    ? 'e.g. (-2,-1)/(3,0)/(-4,-3)/'
+    : is3
+      ? "e.g. R U R' U' F2 L D B' R2 U2"
+      : desc?.notation ?? 'Scramble';
+  scramble.setAttribute('aria-label', is3 ? '3x3x3 scramble' : 'Puzzle scramble or state');
+  const paintBtn = byId<HTMLButtonElement>('paintToggleBtn');
+  paintBtn.classList.toggle('hidden', !is3);
+  byId<HTMLDivElement>('paintPalette').classList.toggle('hidden', !is3 || !paintModeActive);
+  byId<HTMLDivElement>('paintHint').classList.toggle('hidden', !is3 || !paintModeActive);
+  byId<HTMLButtonElement>('randomScrambleBtn').title = isSq1
+    ? 'Generate a random Square-1 scramble'
+    : is3
+      ? 'Generate a random 3x3 scramble'
+      : 'Generate a random scramble';
+  byId<HTMLElement>('resultEmptyTitle').textContent = is3
+    ? 'Your verified 3×3×3 solution will appear here.'
+    : `Your verified ${desc?.name ?? 'puzzle'} solution will appear here.`;
+  const emptyCopy = document.getElementById('resultEmptyCopy');
+  if (emptyCopy) {
+    emptyCopy.textContent = is3
+      ? 'Every stage is checked against physical cube state before a solution is reported. Stage cards include algorithms, case names, fallbacks and playback.'
+      : 'Every stage is checked against the puzzle state before a solution is reported. Stage cards include algorithms, case names, fallbacks and playback.';
+  }
+
+  const badge = byId<HTMLSpanElement>('puzzleStatusBadge');
+  const meta = byId<HTMLSpanElement>('puzzleMeta');
+  const planned = byId<HTMLParagraphElement>('puzzlePlanned');
+  if (desc) {
+    badge.textContent = desc.implemented ? 'Implemented' : 'Planned';
+    badge.className = 'mode-badge' + (desc.implemented ? '' : ' planned');
+    meta.textContent = `${desc.notation} · ${desc.stateFormat}`;
+    if (!desc.implemented) {
+      const methodNames = desc.methods
+        .map((m) => (m.beta ? `${m.name} (beta)` : m.name))
+        .join(', ');
+      planned.textContent = `${desc.name} is ${desc.status} in the puzzle registry${
+        methodNames ? ` (${methodNames})` : ''
+      }. The solver and 3D view are not implemented yet.`;
+      planned.classList.remove('hidden');
+    } else {
+      planned.textContent = '';
+      planned.classList.add('hidden');
+    }
+  } else {
+    badge.textContent = 'Implemented';
+    badge.className = 'mode-badge';
+    meta.textContent = 'Registry loading…';
+    planned.textContent = '';
+    planned.classList.add('hidden');
+  }
+}
+
+function saveCurrentPuzzleUi(): void {
+  const pending = inputValidity.state === 'pending';
+  puzzleUiSnapshots.set(currentPuzzleId, {
+    method: state.method,
+    inputState,
+    scrambleText: byId<HTMLInputElement>('scrambleInput').value,
+    singleStage: state.singleStage,
+    stopAfter: state.stopAfter,
+    inputRowInfo: pending
+      ? { text: 'Painted state — valid cube', kind: 'custom', meta: 'painted' }
+      : { ...inputRowInfo },
+    validity: pending ? { state: 'valid' } : inputValidity,
+  });
+}
+
+function onPuzzleSelectChange(): void {
+  const select = byId<HTMLSelectElement>('puzzleSelect');
+  const next = select.value;
+  if (isSolving) {
+    select.value = currentPuzzleId;
+    return;
+  }
+  if (next === currentPuzzleId) return;
+  const desc = puzzleDescriptor(next);
+  if (!desc || !desc.implemented) {
+    select.value = currentPuzzleId;
+    return;
+  }
+  switchPuzzle(next);
+}
+
+function createViewForPuzzle(puzzleId: string, container: HTMLElement): PuzzleView {
+  if (puzzleId === 'sq1') return new Square1View(container);
+  return new Cube3D(container, {
+    onStickerClick: (index) => handleStickerPaint(index),
+  });
+}
+
+function switchPuzzle(puzzleId: string): void {
+  if (isSolving || puzzleId === currentPuzzleId) return;
+  saveCurrentPuzzleUi();
+  resetPlaybackToNone();
+  clearResultArea();
+  paintValidationSeq++;
+  planPreview = null;
+  planOk = false;
+  if (!puzzleUiSnapshots.has(puzzleId)) {
+    puzzleUiSnapshots.set(puzzleId, defaultPuzzleSnapshot(puzzleId));
+  }
+  const snapshot = puzzleUiSnapshots.get(puzzleId)!;
+  currentPuzzleId = puzzleId;
+  state.method = snapshot.method;
+  state.singleStage = snapshot.singleStage;
+  state.stopAfter = snapshot.stopAfter;
+  paintModeActive = false;
+  byId<HTMLButtonElement>('paintToggleBtn').setAttribute('aria-pressed', 'false');
+
+  view.dispose();
+  const viewport = byId<HTMLDivElement>('cubeViewport');
+  viewport.replaceChildren();
+  view = createViewForPuzzle(puzzleId, viewport);
+  view.setPaintColor(paintColor);
+  view.setPaintMode(false);
+
+  inputState = snapshot.inputState;
+  currentState = inputState;
+  inputRowInfo = { ...snapshot.inputRowInfo };
+  inputValidity = snapshot.validity;
+  view.setState(inputState);
+  byId<HTMLTextAreaElement>('faceletInput').value = inputState;
+  byId<HTMLInputElement>('scrambleInput').value = snapshot.scrambleText;
+  byId<HTMLSpanElement>('faceletError').textContent = '';
+  hideScrambleError();
+  applyInputStateRow();
+  byId<HTMLSelectElement>('puzzleSelect').value = puzzleId;
+  applyPuzzleChrome();
+  renderMethodTabs();
+  populateSingleStageSelect();
+  syncStopSelect();
+  syncOptionVisibility();
+  updateMethodBlurb();
+  renderPlanPreview();
+  resetProgressIdle('Puzzle changed — solve again.');
+  updateSolveButton();
+  updateCubeModeBadge();
+  requestPlan();
+}
+
+// ---------------------------------------------------------------------------
 // Method tabs and options visibility
 
 function renderMethodTabs(): void {
   const container = byId<HTMLDivElement>('methodTabs');
   container.innerHTML = '';
-  for (const id of METHOD_ORDER) {
-    const meta = METHOD_META[id];
-    const btn = el('button', 'method-tab' + (state.method === id ? ' active' : ''));
+  const desc = currentPuzzleDescriptor();
+  const methods = currentMethodDescriptors();
+  if (methods.length === 0) return;
+  if (!methods.some((m) => m.id === state.method)) {
+    const first = methods.find((m) => m.implemented) ?? methods[0];
+    state.method = first.id;
+  }
+  container.dataset.count = String(methods.length);
+  const is3 = isThreeByThree();
+  for (const md of methods) {
+    const meta3 = is3 ? METHOD_META[md.id as MethodId] : undefined;
+    const metaSq = !is3 ? SQ1_METHOD_META[md.id] : undefined;
+    const btn = el('button', 'method-tab' + (state.method === md.id ? ' active' : ''));
     btn.type = 'button';
-    btn.dataset.method = id;
+    btn.dataset.method = md.id;
+    btn.dataset.beta = md.beta ? 'true' : 'false';
     btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', String(state.method === id));
-    btn.style.setProperty('--glyph-bg', meta.glyphBg);
-    btn.style.setProperty('--glyph-fg', meta.glyphFg);
-    const glyph = el('span', 'method-glyph', meta.glyph);
+    btn.setAttribute('aria-selected', String(state.method === md.id));
+    btn.disabled = !md.implemented || (desc ? !desc.implemented : false);
+    btn.style.setProperty('--glyph-bg', meta3?.glyphBg ?? metaSq?.glyphBg ?? 'rgba(148, 163, 184, 0.16)');
+    btn.style.setProperty('--glyph-fg', meta3?.glyphFg ?? metaSq?.glyphFg ?? '#e2e8f0');
+    const nameRow = el('span', 'method-name-row');
+    nameRow.appendChild(el('span', 'method-name', md.name));
+    if (md.beta) {
+      const beta = el('span', 'beta-badge method-beta', 'BETA');
+      beta.title = 'Beta method — full soak coverage pending';
+      nameRow.appendChild(beta);
+    }
+    const glyphText =
+      meta3?.glyph ?? metaSq?.glyph ?? (md.name.trim()[0] ?? '?').toUpperCase();
+    const glyph = el('span', 'method-glyph', glyphText);
     glyph.setAttribute('aria-hidden', 'true');
-    btn.append(el('span', 'method-name', meta.name), el('span', 'method-tag', meta.tag), glyph);
-    btn.addEventListener('click', () => selectMethod(id));
+    const tagText = (meta3?.tag ?? metaSq?.tag ?? md.stages.map((s) => s.name).join(' · ')) || md.description;
+    btn.append(nameRow, el('span', 'method-tag', tagText), glyph);
+    btn.addEventListener('click', () => selectMethod(md.id));
     container.appendChild(btn);
   }
 }
 
 function updateMethodBlurb(): void {
-  byId<HTMLSpanElement>('methodBlurb').textContent = METHOD_META[state.method].blurb;
+  const md = currentMethodDescriptor();
+  const blurb =
+    isThreeByThree() && state.method in METHOD_META
+      ? METHOD_META[state.method as MethodId].blurb
+      : md?.description ?? 'Pick a solving method and tune every stage.';
+  byId<HTMLSpanElement>('methodBlurb').textContent = blurb;
 }
 
-function selectMethod(id: MethodId): void {
+function selectMethod(id: string): void {
   if (isSolving) return;
+  const md = currentMethodDescriptor(id);
+  if (md && !md.implemented) return;
+  const desc = currentPuzzleDescriptor();
+  if (desc && !desc.implemented) return;
   state.method = id;
   state.stopAfter = '';
   state.singleStage = '';
@@ -409,15 +834,18 @@ function selectMethod(id: MethodId): void {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-selected', String(active));
   });
+  if (!isThreeByThree()) populateSingleStageSelect();
   onConfigChanged();
 }
 
 function syncOptionVisibility(): void {
+  const is3 = isThreeByThree();
+  byId<HTMLDivElement>('optionsArea').hidden = !is3;
   document.querySelectorAll<HTMLElement>('#optionsArea [data-method]').forEach((node) => {
     const methods = (node.dataset.method ?? '').split(/\s+/);
-    node.hidden = !methods.includes(state.method);
+    node.hidden = !is3 || !methods.includes(state.method);
   });
-  const showLL = ['cfop', 'zz', 'petrus'].includes(state.method);
+  const showLL = is3 && ['cfop', 'zz', 'petrus'].includes(state.method);
   byId<HTMLDivElement>('optOllLooks').hidden = !(showLL && state.llPlan === 'oll_pll');
   byId<HTMLDivElement>('optPllLooks').hidden = !(showLL && state.llPlan === 'oll_pll');
   byId<HTMLDivElement>('optCustomChain').hidden = !(showLL && state.llPlan === 'custom');
@@ -437,6 +865,23 @@ function populateSingleStageSelect(): void {
   none.value = '';
   none.textContent = 'None — run the method plan';
   sel.appendChild(none);
+  if (!isThreeByThree()) {
+    const md = currentMethodDescriptor();
+    const desc = currentPuzzleDescriptor();
+    if (!md || !desc || !desc.implemented || !md.implemented) {
+      sel.disabled = true;
+      return;
+    }
+    for (const st of md.stages) {
+      const opt = el('option');
+      opt.value = st.id;
+      opt.textContent = st.name;
+      sel.appendChild(opt);
+    }
+    sel.disabled = false;
+    sel.value = state.singleStage;
+    return;
+  }
   if (!methodsRegistry) {
     sel.disabled = true;
     return;
@@ -554,13 +999,16 @@ function updateSolveButton(): void {
   const canSolve = engineReady && planOk && inputValidity.state === 'valid' && !isSolving;
   btn.disabled = !canSolve;
   const failed = byId<HTMLSpanElement>('engineStatus').classList.contains('error');
+  const desc = currentPuzzleDescriptor();
+  const puzzleName = desc?.name ?? 'puzzle';
   if (failed) label.textContent = 'Engine unavailable';
   else if (isSolving) label.textContent = 'Solving…';
   else if (!engineReady) label.textContent = 'Loading engine…';
-  else if (inputValidity.state === 'invalid') label.textContent = 'Invalid cube state';
-  else if (inputValidity.state === 'pending') label.textContent = 'Validating state…';
+  else if (inputValidity.state === 'invalid') {
+    label.textContent = isThreeByThree() ? 'Invalid cube state' : 'Invalid puzzle state';
+  } else if (inputValidity.state === 'pending') label.textContent = 'Validating state…';
   else if (!planOk) label.textContent = 'Fix configuration';
-  else label.textContent = 'Solve cube';
+  else label.textContent = isThreeByThree() ? 'Solve cube' : `Solve ${puzzleName}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -591,7 +1039,7 @@ function clearResultArea(): void {
 }
 
 function editCubeTo(
-  facelets: string,
+  stateText: string,
   statusText: string,
   kind: InputRowKind,
   meta: string,
@@ -599,14 +1047,14 @@ function editCubeTo(
   if (isSolving) return;
   resetPlaybackToNone();
   clearResultArea();
-  resetProgressIdle('Cube changed — solve again.');
+  resetProgressIdle(isThreeByThree() ? 'Cube changed — solve again.' : 'Puzzle changed — solve again.');
   inputValidity = { state: 'valid' };
   paintValidationSeq++;
-  inputFacelets = facelets;
-  currentFacelets = facelets;
-  cube3d.cancelAnimation();
-  cube3d.setFacelets(facelets);
-  byId<HTMLTextAreaElement>('faceletInput').value = facelets;
+  inputState = stateText;
+  currentState = stateText;
+  view.cancelAnimation();
+  view.setState(stateText);
+  byId<HTMLTextAreaElement>('faceletInput').value = stateText;
   inputRowInfo = { text: statusText, kind, meta };
   applyInputStateRow();
   updateSolveButton();
@@ -627,31 +1075,53 @@ function hideScrambleError(): void {
 async function applyScrambleFromInput(): Promise<void> {
   if (isSolving) return;
   hideScrambleError();
+  const puzzleAtStart = currentPuzzleId;
   const text = byId<HTMLInputElement>('scrambleInput').value.trim();
-  const res = await parseWithWorker('scramble', text);
-  if (!res.ok || !res.facelets) {
+  const res = await parseWithWorker('scramble', text, puzzleAtStart);
+  if (currentPuzzleId !== puzzleAtStart) return;
+  if (!res.ok || !res.state) {
     showScrambleError(res.error ?? 'Could not parse the scramble.');
     return;
   }
   setPaintMode(false);
-  const tokens = text ? text.split(/\s+/).filter(Boolean).length : 0;
+  const tokens = puzzleTokenCount(puzzleAtStart, text);
   editCubeTo(
-    res.facelets,
-    text ? 'Scramble applied — valid state' : 'Solved cube — ready as input',
+    res.state,
+    text ? 'Scramble applied — valid state' : solvedStatusText(puzzleAtStart),
     text ? 'scrambled' : 'solved',
     text ? `${tokens}-move scramble` : '',
   );
 }
 
-function applyRandomScramble(): void {
+async function applyRandomScramble(): Promise<void> {
   if (isSolving) return;
-  const scramble = randomScramble();
-  const tokens = parseAlgString(scramble);
-  const facelets = applyTokens(SOLVED_FACELETS, tokens);
-  byId<HTMLInputElement>('scrambleInput').value = scramble;
-  hideScrambleError();
-  setPaintMode(false);
-  editCubeTo(facelets, 'Random scramble applied — valid state', 'scrambled', `${tokens.length}-move scramble`);
+  const puzzleAtStart = currentPuzzleId;
+  const btn = byId<HTMLButtonElement>('randomScrambleBtn');
+  btn.disabled = true;
+  try {
+    const res = await randomScrambleWithWorker(puzzleAtStart);
+    if (currentPuzzleId !== puzzleAtStart) return;
+    if (!res.ok || !res.scramble || !res.state) {
+      showScrambleError(res.error ?? 'Could not generate a random scramble.');
+      return;
+    }
+    hideScrambleError();
+    byId<HTMLInputElement>('scrambleInput').value = res.scramble;
+    setPaintMode(false);
+    const count = puzzleTokenCount(puzzleAtStart, res.scramble);
+    editCubeTo(
+      res.state,
+      'Random scramble applied — valid state',
+      'scrambled',
+      `${count}-move scramble`,
+    );
+  } catch (err) {
+    if (currentPuzzleId === puzzleAtStart) {
+      showScrambleError(err instanceof Error ? err.message : 'Could not generate a random scramble.');
+    }
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function resetToSolved(): void {
@@ -660,29 +1130,37 @@ function resetToSolved(): void {
   byId<HTMLInputElement>('scrambleInput').value = '';
   hideScrambleError();
   byId<HTMLSpanElement>('faceletError').textContent = '';
-  editCubeTo(SOLVED_FACELETS, 'Solved cube — ready as input', 'solved', '');
+  editCubeTo(solvedStateForPuzzle(currentPuzzleId), solvedStatusText(currentPuzzleId), 'solved', '');
 }
 
 async function applyFaceletsFromInput(): Promise<void> {
   if (isSolving) return;
   const errEl = byId<HTMLSpanElement>('faceletError');
   errEl.textContent = '';
-  const res = await parseWithWorker('facelets', byId<HTMLTextAreaElement>('faceletInput').value);
-  if (!res.ok || !res.facelets) {
-    errEl.textContent = res.error ?? 'Invalid facelet string.';
+  const puzzleAtStart = currentPuzzleId;
+  const text = byId<HTMLTextAreaElement>('faceletInput').value;
+  const res = await parseWithWorker('facelets', text, puzzleAtStart);
+  if (currentPuzzleId !== puzzleAtStart) return;
+  if (!res.ok || !res.state) {
+    errEl.textContent =
+      res.error ?? (puzzleAtStart === 'sq1' ? 'Invalid Square-1 state.' : 'Invalid facelet string.');
     return;
   }
   setPaintMode(false);
   byId<HTMLInputElement>('scrambleInput').value = '';
   hideScrambleError();
-  editCubeTo(res.facelets, 'Custom facelet state — valid', 'custom', 'facelets');
+  if (puzzleAtStart === 'sq1') {
+    editCubeTo(res.state, 'Custom Square-1 state — valid', 'custom', 'canonical state');
+  } else {
+    editCubeTo(res.state, 'Custom facelet state — valid', 'custom', 'facelets');
+  }
 }
 
 function setPaintMode(on: boolean): void {
   if (isSolving) return;
   paintModeActive = on;
-  cube3d.setPaintMode(on);
-  cube3d.setPaintColor(paintColor);
+  view.setPaintMode(on);
+  view.setPaintColor(paintColor);
   byId<HTMLButtonElement>('paintToggleBtn').setAttribute('aria-pressed', String(on));
   byId<HTMLDivElement>('paintPalette').classList.toggle('hidden', !on);
   byId<HTMLDivElement>('paintHint').classList.toggle('hidden', !on);
@@ -690,10 +1168,11 @@ function setPaintMode(on: boolean): void {
 }
 
 function handleStickerPaint(index: number): void {
+  if (!isThreeByThree()) return;
   if (isSolving || playbackPlaying) return;
   if (index < 0 || index >= 54) return;
   if (FACELET_DEFS[index]?.center) return;
-  const base = currentFacelets;
+  const base = currentState;
   const newFacelets = setFaceletColor(base, index, paintColor);
   if (newFacelets === base) return;
 
@@ -701,9 +1180,9 @@ function handleStickerPaint(index: number): void {
   clearResultArea();
   resetProgressIdle('Cube changed — solve again.');
 
-  inputFacelets = newFacelets;
-  currentFacelets = newFacelets;
-  cube3d.setFacelets(newFacelets);
+  inputState = newFacelets;
+  currentState = newFacelets;
+  view.setState(newFacelets);
   byId<HTMLTextAreaElement>('faceletInput').value = newFacelets;
 
   const seq = ++paintValidationSeq;
@@ -715,7 +1194,7 @@ function handleStickerPaint(index: number): void {
 
   void parseWithWorker('facelets', newFacelets)
     .then((res) => {
-      if (seq !== paintValidationSeq || inputFacelets !== newFacelets) return;
+      if (seq !== paintValidationSeq || inputState !== newFacelets) return;
       if (res.ok) {
         inputValidity = { state: 'valid' };
         inputRowInfo = { text: 'Painted state — valid cube', kind: 'custom', meta: 'painted' };
@@ -909,9 +1388,11 @@ function finishProgressDone(result: SolveResult): void {
   byId<HTMLDivElement>('progressSpinner').classList.add('hidden');
   byId<HTMLDivElement>('progressStageName').textContent =
     result.complete === false ? 'Partial solve complete' : 'Solve complete';
-  byId<HTMLDivElement>('progressMessage').textContent = `Verified solution · ${result.htm ?? 0} HTM · ${
-    result.moveCount ?? 0
-  } moves · ${formatDuration(elapsed)}`;
+  const genericPuzzle = Boolean(result.puzzle && result.puzzle !== '3x3');
+  const metricSummary = genericPuzzle
+    ? `${result.moveCount ?? 0} moves`
+    : `${result.htm ?? 0} HTM · ${result.moveCount ?? 0} moves`;
+  byId<HTMLDivElement>('progressMessage').textContent = `Verified solution · ${metricSummary} · ${formatDuration(elapsed)}`;
   const bar = byId<HTMLDivElement>('progressBar');
   bar.className = 'progress-bar done';
   bar.style.width = '100%';
@@ -944,7 +1425,7 @@ function finishProgressFailure(cancelled: boolean, message: string): void {
   setProgressStatus(cancelled ? 'Cancelled' : 'Failed', cancelled ? 'cancelled' : 'error');
   byId<HTMLDivElement>('progressStageName').textContent = cancelled ? 'Solve cancelled' : 'Solve failed';
   byId<HTMLDivElement>('progressMessage').textContent = cancelled
-    ? 'Cancelled — cube input is unchanged.'
+    ? 'Cancelled — puzzle input is unchanged.'
     : message || 'The solver could not complete this plan.';
   const bar = byId<HTMLDivElement>('progressBar');
   bar.className = `progress-bar ${cancelled ? 'cancelled' : 'error'}`;
@@ -962,11 +1443,11 @@ function finishProgressFailure(cancelled: boolean, message: string): void {
 // Playback
 
 function cubeStateAt(index: number): string {
-  let s = solveInputFacelets;
+  let s = solveInputState;
   const target = Math.max(0, Math.min(playbackMoves.length, Math.round(index)));
   for (let i = 0; i < target; i++) {
     try {
-      s = applyMove(s, playbackMoves[i]);
+      s = applyPuzzleToken(playbackPuzzleId, s, playbackMoves[i]);
     } catch {
       break;
     }
@@ -1009,7 +1490,13 @@ function updatePlaybackUI(): void {
   let stageLabel = 'Ready to play';
   if (total === 0) stageLabel = 'No moves required';
   else if (range) stageLabel = range.name;
-  else if (playbackIndex >= total) stageLabel = currentResult?.complete === false ? 'Stage complete' : 'Cube solved';
+  else if (playbackIndex >= total) {
+    stageLabel = currentResult?.complete === false
+      ? 'Stage complete'
+      : playbackPuzzleId === '3x3'
+        ? 'Cube solved'
+        : 'Puzzle solved';
+  }
   byId<HTMLSpanElement>('playbackStage').textContent = stageLabel;
   const playBtn = byId<HTMLButtonElement>('playPauseBtn');
   playBtn.textContent = playbackPlaying ? '⏸' : '▶';
@@ -1034,7 +1521,7 @@ function updatePlaybackUI(): void {
 function resetPlaybackToNone(): void {
   playbackRunToken++;
   playbackPlaying = false;
-  if (cube3d) cube3d.cancelAnimation();
+  if (view) view.cancelAnimation();
   playbackMoves = [];
   playbackStageRanges = [];
   playbackIndex = 0;
@@ -1047,10 +1534,11 @@ function resetPlaybackToNone(): void {
 function setupPlayback(result: SolveResult, ranges: { start: number; end: number }[]): void {
   playbackRunToken++;
   playbackPlaying = false;
-  cube3d.cancelAnimation();
+  view.cancelAnimation();
+  playbackPuzzleId = result.puzzle ?? solvePuzzleId;
   let tokens: string[] = [];
   try {
-    tokens = parseAlgString(result.solution ?? '');
+    tokens = parsePuzzleAlg(playbackPuzzleId, result.solution ?? '');
   } catch {
     tokens = [];
   }
@@ -1064,8 +1552,8 @@ function setupPlayback(result: SolveResult, ranges: { start: number; end: number
     end: Math.max(r.start, r.end),
   }));
   playbackIndex = 0;
-  currentFacelets = solveInputFacelets;
-  cube3d.setFacelets(solveInputFacelets);
+  currentState = solveInputState;
+  view.setState(solveInputState);
   if (tokens.length === 0) {
     byId<HTMLDivElement>('playbackBar').classList.add('hidden');
     byId<HTMLDivElement>('playbackBadge').classList.add('hidden');
@@ -1081,10 +1569,10 @@ function jumpPlaybackTo(index: number): void {
   if (playbackMoves.length === 0) return;
   playbackRunToken++;
   playbackPlaying = false;
-  cube3d.cancelAnimation();
+  view.cancelAnimation();
   playbackIndex = Math.max(0, Math.min(playbackMoves.length, Math.round(index)));
-  currentFacelets = cubeStateAt(playbackIndex);
-  cube3d.setFacelets(currentFacelets);
+  currentState = cubeStateAt(playbackIndex);
+  view.setState(currentState);
   updatePlaybackUI();
 }
 
@@ -1102,9 +1590,9 @@ async function playRange(start: number, end: number): Promise<void> {
 
   playbackRunToken++;
   const token = playbackRunToken;
-  if (cube3d.isAnimating()) cube3d.cancelAnimation();
-  currentFacelets = cubeStateAt(from);
-  cube3d.setFacelets(currentFacelets);
+  if (view.isAnimating()) view.cancelAnimation();
+  currentState = cubeStateAt(from);
+  view.setState(currentState);
   playbackIndex = from;
   playbackPlaying = true;
   updatePlaybackUI();
@@ -1113,20 +1601,20 @@ async function playRange(start: number, end: number): Promise<void> {
     if (token !== playbackRunToken) return;
     const tokenMove = playbackMoves[i];
     try {
-      await cube3d.animateMove(tokenMove, moveDurationMs());
+      await view.animateMove(tokenMove, moveDurationMs());
     } catch {
       if (token === playbackRunToken) {
         playbackPlaying = false;
         playbackIndex = i;
-        currentFacelets = cubeStateAt(i);
-        cube3d.setFacelets(currentFacelets);
+        currentState = cubeStateAt(i);
+        view.setState(currentState);
         updatePlaybackUI();
       }
       return;
     }
     if (token !== playbackRunToken) return;
-    currentFacelets = applyMove(currentFacelets, tokenMove);
-    cube3d.setFacelets(currentFacelets);
+    currentState = applyPuzzleToken(playbackPuzzleId, currentState, tokenMove);
+    view.setState(currentState);
     playbackIndex = i + 1;
     updatePlaybackUI();
   }
@@ -1141,9 +1629,9 @@ function togglePlayback(): void {
   if (playbackPlaying) {
     playbackRunToken++;
     playbackPlaying = false;
-    cube3d.cancelAnimation();
-    currentFacelets = cubeStateAt(playbackIndex);
-    cube3d.setFacelets(currentFacelets);
+    view.cancelAnimation();
+    currentState = cubeStateAt(playbackIndex);
+    view.setState(currentState);
     updatePlaybackUI();
     return;
   }
@@ -1187,9 +1675,9 @@ function clearStaleSolveOutput(): void {
   if (isSolving) return;
   resetPlaybackToNone();
   clearResultArea();
-  if (currentFacelets !== inputFacelets) {
-    currentFacelets = inputFacelets;
-    cube3d.setFacelets(inputFacelets);
+  if (currentState !== inputState) {
+    currentState = inputState;
+    view.setState(inputState);
   }
   updateCubeModeBadge();
 }
@@ -1221,10 +1709,11 @@ function startSolve(): void {
   clearResultArea();
   byId<HTMLDivElement>('resultEmpty').classList.add('hidden');
   byId<HTMLSpanElement>('resultMeta').textContent = 'Solving…';
-  solveInputFacelets = inputFacelets;
-  currentFacelets = inputFacelets;
-  cube3d.cancelAnimation();
-  cube3d.setFacelets(inputFacelets);
+  solveInputState = inputState;
+  solvePuzzleId = currentPuzzleId;
+  currentState = inputState;
+  view.cancelAnimation();
+  view.setState(inputState);
   solvePlanStages = planPreview?.stages ? [...planPreview.stages] : [];
   solveIsOptimal = state.method === 'optimal' || state.singleStage === 'optimal';
   tablesKnownReady = false;
@@ -1239,7 +1728,7 @@ function startSolve(): void {
   updateCubeModeBadge();
   beginProgressUi();
   const config = getConfig();
-  worker.postMessage({ type: 'solve', facelets: solveInputFacelets, config });
+  worker.postMessage({ type: 'solve', state: solveInputState, config });
   if (elapsedTimerId !== null) window.clearInterval(elapsedTimerId);
   elapsedTimerId = window.setInterval(onElapsedTick, 100);
   onElapsedTick();
@@ -1288,15 +1777,15 @@ function onSolveResult(result: SolveResult): void {
     const cancelled = result.error === 'cancelled';
     finishProgressFailure(cancelled, result.error ?? 'The solver could not complete this plan.');
     renderFailureResult(result);
-    currentFacelets = solveInputFacelets;
-    cube3d.setFacelets(inputFacelets);
+    currentState = solveInputState;
+    view.setState(inputState);
     updateCubeModeBadge();
     return;
   }
 
   let tokens: string[] = [];
   try {
-    tokens = parseAlgString(result.solution ?? '');
+    tokens = parsePuzzleAlg(result.puzzle ?? solvePuzzleId, result.solution ?? '');
   } catch {
     tokens = [];
   }
@@ -1308,8 +1797,6 @@ function onSolveResult(result: SolveResult): void {
     onPlaySolution: () => playSolutionFromStart(),
     onPlayStage: (pos) => playStageRange(pos),
   });
-  byId<HTMLSpanElement>('resultMeta').textContent =
-    result.complete === false ? 'Partial plan · verified' : `${result.htm ?? 0} HTM · verified`;
   finishProgressDone(result);
   setupPlayback(result, ranges);
   updateCubeModeBadge();
@@ -1327,17 +1814,20 @@ function setSegmented(selector: string, attr: 'optimalMode' | 'metric', value: s
 }
 
 function attachEventListeners(): void {
-  // Cube controls
-  byId<HTMLButtonElement>('randomScrambleBtn').addEventListener('click', () => applyRandomScramble());
+  // Puzzle selector and per-puzzle controls
+  byId<HTMLSelectElement>('puzzleSelect').addEventListener('change', onPuzzleSelectChange);
+  byId<HTMLButtonElement>('randomScrambleBtn').addEventListener('click', () => {
+    void applyRandomScramble();
+  });
   byId<HTMLButtonElement>('resetCubeBtn').addEventListener('click', () => resetToSolved());
   byId<HTMLButtonElement>('paintToggleBtn').addEventListener('click', () => setPaintMode(!paintModeActive));
-  byId<HTMLButtonElement>('resetViewBtn').addEventListener('click', () => cube3d.resetView());
+  byId<HTMLButtonElement>('resetViewBtn').addEventListener('click', () => view.resetView());
   byId<HTMLDivElement>('paintPalette').addEventListener('click', (ev) => {
     const target = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>('.swatch-chip');
     if (!target) return;
     const color = target.dataset.color ?? 'U';
     paintColor = color;
-    cube3d.setPaintColor(color);
+    view.setPaintColor(color);
     document.querySelectorAll<HTMLButtonElement>('#paintPalette .swatch-chip').forEach((chip) => {
       const active = chip === target;
       chip.classList.toggle('active', active);
@@ -1360,7 +1850,7 @@ function attachEventListeners(): void {
   });
   const copyFaceletBtn = byId<HTMLButtonElement>('copyFaceletBtn');
   copyFaceletBtn.addEventListener('click', () => {
-    const value = byId<HTMLTextAreaElement>('faceletInput').value.trim() || inputFacelets;
+    const value = byId<HTMLTextAreaElement>('faceletInput').value.trim() || inputState;
     void copyWithFeedback(copyFaceletBtn, value);
   });
 
@@ -1503,12 +1993,12 @@ function attachEventListeners(): void {
 function initApp(): void {
   byId<HTMLTextAreaElement>('faceletInput').value = SOLVED_FACELETS;
   byId<HTMLInputElement>('customChainInput').value = state.customChain;
-  cube3d = new Cube3D(byId<HTMLDivElement>('cubeViewport'), {
+  view = new Cube3D(byId<HTMLDivElement>('cubeViewport'), {
     onStickerClick: (index) => handleStickerPaint(index),
   });
-  cube3d.setFacelets(SOLVED_FACELETS);
-  cube3d.setPaintMode(false);
-  cube3d.setPaintColor(paintColor);
+  view.setState(SOLVED_FACELETS);
+  view.setPaintMode(false);
+  view.setPaintColor(paintColor);
   renderMethodTabs();
   syncOptionVisibility();
   updateMethodBlurb();

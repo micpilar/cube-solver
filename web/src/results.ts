@@ -60,6 +60,7 @@ function buildStageCard(
   st: StageResult,
   stagePosition: number,
   range: { start: number; end: number } | undefined,
+  genericPuzzle: boolean,
   cb: ResultRenderCallbacks,
 ): HTMLElement {
   const card = el('div', 'stage-card' + (st.fallback ? ' fallback' : ''));
@@ -90,7 +91,7 @@ function buildStageCard(
   const right = el('div', 'stage-head-right');
   const playBtn = el('button', 'stage-mini-btn', '▶ Play');
   playBtn.type = 'button';
-  playBtn.title = 'Play this stage on the 3D cube';
+  playBtn.title = 'Play this stage on the 3D view';
   const hasMoves = end > start && range !== undefined;
   playBtn.disabled = !hasMoves;
   if (hasMoves) {
@@ -112,12 +113,14 @@ function buildStageCard(
   const alg = el('div', 'stage-alg' + (st.alg ? '' : ' empty'), st.alg || '(no moves)');
   card.appendChild(alg);
 
-  const metaParts = [
-    `${moveCount} move${moveCount === 1 ? '' : 's'}`,
-    `${st.htm ?? 0} HTM`,
-    `${st.qtm ?? 0} QTM`,
-    formatDuration(st.elapsedMs ?? 0),
-  ];
+  const metaParts = genericPuzzle
+    ? [`${moveCount} move${moveCount === 1 ? '' : 's'}`, formatDuration(st.elapsedMs ?? 0)]
+    : [
+        `${moveCount} move${moveCount === 1 ? '' : 's'}`,
+        `${st.htm ?? 0} HTM`,
+        `${st.qtm ?? 0} QTM`,
+        formatDuration(st.elapsedMs ?? 0),
+      ];
   if ((st.nodes ?? 0) > 0) metaParts.push(`${formatInt(st.nodes)} nodes`);
   card.appendChild(el('div', 'stage-meta-line', metaParts.join(' · ')));
 
@@ -139,8 +142,12 @@ export function renderResult(
   empty.classList.add('hidden');
 
   const complete = result.complete !== false;
+  const genericPuzzle = Boolean(result.puzzle && result.puzzle !== '3x3');
+  const metaMetric = genericPuzzle
+    ? `${result.moveCount ?? 0} move${(result.moveCount ?? 0) === 1 ? '' : 's'}`
+    : `${result.htm ?? 0} HTM`;
   byId<HTMLSpanElement>('resultMeta').textContent = complete
-    ? `${result.htm ?? 0} HTM · verified`
+    ? `${metaMetric} · verified`
     : 'Partial plan · verified';
 
   const summary = el('div', 'result-summary' + (complete ? '' : ' partial'));
@@ -155,6 +162,11 @@ export function renderResult(
     ),
   );
   top.appendChild(badge);
+  if (result.beta) {
+    const beta = el('span', 'beta-badge', 'BETA');
+    beta.title = 'Beta method — full soak coverage pending';
+    top.appendChild(beta);
+  }
   const usesNeutrality = ['cfop', 'roux', 'zz', 'petrus'].includes(result.method ?? '');
   const neutralityText =
     usesNeutrality && result.neutrality
@@ -170,7 +182,7 @@ export function renderResult(
   const singleName = result.singleStage ? cb.stageName(result.singleStage) : '';
   const stopName = result.stopAfter ? cb.stageName(result.stopAfter) : '';
   let headline: string;
-  if (complete) headline = 'Full cube solved';
+  if (complete) headline = genericPuzzle ? 'Full puzzle solved' : 'Full cube solved';
   else if (result.singleStage) headline = `Stage solved: ${singleName}`;
   else if (result.stopAfter) headline = `Stopped after ${stopName}`;
   else headline = 'Partial plan solved';
@@ -181,23 +193,36 @@ export function renderResult(
     if ((result.moveCount ?? 0) === 0) {
       subline = 'The input already satisfied the full plan — no moves were required.';
     } else {
-      subline = 'Every stage goal was checked on the physical and canonical cube state; the final cube is solved.';
+      subline = genericPuzzle
+        ? 'Every stage goal was checked on the physical and canonical puzzle state; the final state is solved.'
+        : 'Every stage goal was checked on the physical and canonical cube state; the final cube is solved.';
     }
   } else if (result.singleStage) {
     subline = 'Preconditions were validated before solving; the selected stage goal was verified and other pieces were left untouched.';
   } else {
-    subline = 'The truncated plan was verified at its final stage goal — this is not a full cube solve.';
+    subline = genericPuzzle
+      ? 'The truncated plan was verified at its final stage goal — this is not a full puzzle solve.'
+      : 'The truncated plan was verified at its final stage goal — this is not a full cube solve.';
   }
   summary.appendChild(el('div', 'result-subline', subline));
 
   const stats = el('div', 'result-stats');
-  stats.appendChild(resultChip('HTM', String(result.htm ?? 0)));
-  stats.appendChild(resultChip('QTM', String(result.qtm ?? 0)));
-  stats.appendChild(resultChip('moves', String(result.moveCount ?? 0)));
-  stats.appendChild(resultChip('elapsed', formatDuration(result.elapsedMs ?? 0)));
-  stats.appendChild(resultChip('nodes', formatInt(result.nodes ?? 0)));
-  if ((result.solutionsFound ?? 0) > 1) {
-    stats.appendChild(resultChip('candidates', String(result.solutionsFound)));
+  if (genericPuzzle) {
+    stats.appendChild(resultChip('moves', String(result.moveCount ?? 0)));
+    stats.appendChild(resultChip('elapsed', formatDuration(result.elapsedMs ?? 0)));
+    stats.appendChild(resultChip('nodes', formatInt(result.nodes ?? 0)));
+    if ((result.solutionsFound ?? 0) > 1) {
+      stats.appendChild(resultChip('candidates', String(result.solutionsFound)));
+    }
+  } else {
+    stats.appendChild(resultChip('HTM', String(result.htm ?? 0)));
+    stats.appendChild(resultChip('QTM', String(result.qtm ?? 0)));
+    stats.appendChild(resultChip('moves', String(result.moveCount ?? 0)));
+    stats.appendChild(resultChip('elapsed', formatDuration(result.elapsedMs ?? 0)));
+    stats.appendChild(resultChip('nodes', formatInt(result.nodes ?? 0)));
+    if ((result.solutionsFound ?? 0) > 1) {
+      stats.appendChild(resultChip('candidates', String(result.solutionsFound)));
+    }
   }
   summary.appendChild(stats);
   content.appendChild(summary);
@@ -249,7 +274,7 @@ export function renderResult(
     content.appendChild(title);
     const list = el('div', 'stage-list');
     result.stages.forEach((st, i) => {
-      list.appendChild(buildStageCard(st, i, stageRanges[i], cb));
+      list.appendChild(buildStageCard(st, i, stageRanges[i], genericPuzzle, cb));
     });
     content.appendChild(list);
   }
@@ -266,7 +291,9 @@ export function renderFailureResult(result: SolveResult): void {
   const card = el('div', cancelled ? 'result-cancelled' : 'result-error');
   if (cancelled) {
     card.appendChild(el('strong', undefined, 'Solve cancelled'));
-    card.appendChild(document.createTextNode(' The cube input is unchanged. Adjust the plan or press Solve to try again.'));
+    card.appendChild(
+      document.createTextNode(' The puzzle input is unchanged. Adjust the plan or press Solve to try again.'),
+    );
   } else {
     card.appendChild(el('strong', undefined, 'Solve failed'));
     card.appendChild(document.createTextNode(result.error ?? 'The solver could not complete this plan.'));
