@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { PuzzleView } from './puzzleView';
 import {
   canSlashSq1,
@@ -10,36 +11,56 @@ import {
 } from './sq1Moves';
 
 const SLOT_ANGLE = Math.PI / 6;
-const R_INNER = 0.17;
-const R_OUTER = 1.56;
-const LAYER_HEIGHT = 0.23;
-const LAYER_GAP = 0.055;
-const TOP_Y = LAYER_HEIGHT / 2 + LAYER_GAP / 2;
-const BOTTOM_Y = -TOP_Y;
+const CUBE_HALF = 1;
+const LAYER_HEIGHT = 0.3;
+const LAYER_GAP = 0.06;
+const LAYER_CENTER = LAYER_HEIGHT / 2 + LAYER_GAP / 2;
+const BASE_ANGLE = Math.PI / 12;
+// Top slots advance with increasing shape angle; bottom slots run the opposite
+// way. This mirrors the canonical engine, where a slash swaps top slots 6..11
+// with bottom slots 0..5 in order, and makes the slash a rigid 180-degree flip.
+const SLASH_AXIS_ANGLE = BASE_ANGLE + Math.PI / 2;
+const SLASH_AXIS = new THREE.Vector3(
+  Math.cos(SLASH_AXIS_ANGLE),
+  0,
+  -Math.sin(SLASH_AXIS_ANGLE),
+).normalize();
+const INNER_RADIUS = 0.185;
+const BODY_ANGLE_PAD = 0.018;
+const STICKER_ANGLE_PAD = 0.034;
+const BODY_EDGE_INSET = 0.008;
+const BODY_BEVEL = 0.006;
+const STICKER_EDGE_INSET = 0.047;
+const STICKER_INNER_GAP = 0.042;
+const CAP_LIFT = BODY_BEVEL + 0.0025;
+const SIDE_STICKER_OFFSET = BODY_BEVEL + 0.0012;
+const SIDE_STICKER_MARGIN = 0.042;
+const SIDE_STICKER_HEIGHT = LAYER_HEIGHT - 0.085;
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const DEFAULT_CAMERA_DIR = new THREE.Vector3(4.4, 4.45, 6.35).normalize();
+const SOLVED_STATE = decodeSq1State('001223445667899abbcddeff1');
 
-const PIECE_COLORS: Record<number, string> = {
-  0: '#ff5d5d',
-  1: '#ff8a8a',
-  2: '#ff9f43',
-  3: '#ffbe76',
-  4: '#ffd93d',
-  5: '#ffe98a',
-  6: '#7bed9f',
-  7: '#b8f2c8',
-  8: '#74c0fc',
-  9: '#4dabf7',
-  10: '#9aa8ff',
-  11: '#5c7cfa',
-  12: '#d0bfff',
-  13: '#9775fa',
-  14: '#f0b6ff',
-  15: '#da77f2',
+const COLORS = {
+  top: '#f2f4f9',
+  bottom: '#ffc21a',
+  red: '#e0263a',
+  orange: '#f5821f',
+  green: '#159957',
+  blue: '#1f5fef',
 };
+
+type Layer = 'top' | 'bottom';
+
+interface Placement {
+  layer: Layer;
+  startSlot: number;
+  span: 1 | 2;
+}
 
 interface PieceGroup extends THREE.Group {
   userData: {
     piece: number;
-    layer: 'top' | 'bottom';
+    layer: Layer;
     startSlot: number;
     span: 1 | 2;
   };
@@ -61,48 +82,34 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function makeWedgeGeometry(spanSlots: 1 | 2): THREE.ExtrudeGeometry {
-  const pad = 0.035;
-  const phi0 = -Math.PI / 2 + pad;
-  const phi1 = -Math.PI / 2 + spanSlots * SLOT_ANGLE - pad;
-  const steps = 12;
-  const shape = new THREE.Shape();
-  shape.moveTo(R_INNER * Math.cos(phi0), R_INNER * Math.sin(phi0));
-  for (let i = 1; i <= steps; i++) {
-    const a = phi0 + ((phi1 - phi0) * i) / steps;
-    shape.lineTo(R_INNER * Math.cos(a), R_INNER * Math.sin(a));
+function pieceAngles(
+  layer: Layer,
+  startSlot: number,
+  span: 1 | 2,
+): { start: number; end: number } {
+  if (layer === 'top') {
+    const start = BASE_ANGLE + startSlot * SLOT_ANGLE;
+    return { start, end: start + span * SLOT_ANGLE };
   }
-  shape.lineTo(R_OUTER * Math.cos(phi1), R_OUTER * Math.sin(phi1));
-  for (let i = steps - 1; i >= 0; i--) {
-    const a = phi0 + ((phi1 - phi0) * i) / steps;
-    shape.lineTo(R_OUTER * Math.cos(a), R_OUTER * Math.sin(a));
-  }
-  shape.lineTo(R_INNER * Math.cos(phi0), R_INNER * Math.sin(phi0));
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: LAYER_HEIGHT - 0.04,
-    bevelEnabled: true,
-    bevelThickness: 0.02,
-    bevelSize: 0.025,
-    bevelSegments: 2,
-    curveSegments: 1,
-  });
-  geo.translate(0, 0, -(LAYER_HEIGHT - 0.04) / 2);
-  geo.rotateX(-Math.PI / 2);
-  return geo;
+  const end = BASE_ANGLE - startSlot * SLOT_ANGLE;
+  return { start: end - span * SLOT_ANGLE, end };
 }
 
-function placementOfPiece(state: Sq1State, piece: number): {
-  layer: 'top' | 'bottom';
-  startSlot: number;
-  span: 1 | 2;
-} | null {
+function placementOfPiece(state: Sq1State, piece: number): Placement | null {
   const corner = isCornerPiece(piece);
   if (corner) {
     for (let layer = 0; layer < 2; layer++) {
       const base = layer * 12;
       for (let i = 0; i < 12; i++) {
-        if (state.slots[base + i] === piece && state.slots[base + ((i + 1) % 12)] === piece) {
-          return { layer: layer === 0 ? 'top' : 'bottom', startSlot: i, span: 2 };
+        if (
+          state.slots[base + i] === piece &&
+          state.slots[base + ((i + 1) % 12)] === piece
+        ) {
+          return {
+            layer: layer === 0 ? 'top' : 'bottom',
+            startSlot: i,
+            span: 2,
+          };
         }
       }
     }
@@ -120,23 +127,107 @@ function placementOfPiece(state: Sq1State, piece: number): {
   return null;
 }
 
+const HOME: Placement[] = [];
+for (let piece = 0; piece < 16; piece++) {
+  const placed = placementOfPiece(SOLVED_STATE, piece);
+  if (placed) HOME[piece] = placed;
+}
+
+/**
+ * Intersects a ray at `angle` (in the XY shape plane) with the square whose
+ * half-size is `half`. The resulting polygon is the actual Square-1 piece
+ * cross-section: square outer edges for corners/edges, not a circular disc.
+ */
+function squareBoundaryPoint(angle: number, half: number): THREE.Vector2 {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const tx = Math.abs(c) < 1e-9 ? Infinity : half / Math.abs(c);
+  const ty = Math.abs(s) < 1e-9 ? Infinity : half / Math.abs(s);
+  const t = Math.min(tx, ty);
+  return new THREE.Vector2(c * t, s * t);
+}
+
+interface PieceShape {
+  shape: THREE.Shape;
+  outer: THREE.Vector2[];
+}
+
+function makePieceShape(
+  startAngle: number,
+  endAngle: number,
+  half: number,
+  innerRadius: number,
+): PieceShape {
+  const outer: THREE.Vector2[] = [squareBoundaryPoint(startAngle, half)];
+  for (let k = -4; k <= 4; k++) {
+    const corner = Math.PI / 4 + (k * Math.PI) / 2;
+    if (corner > startAngle + 1e-5 && corner < endAngle - 1e-5) {
+      outer.push(squareBoundaryPoint(corner, half));
+    }
+  }
+  outer.push(squareBoundaryPoint(endAngle, half));
+
+  const shape = new THREE.Shape();
+  shape.moveTo(
+    innerRadius * Math.cos(startAngle),
+    innerRadius * Math.sin(startAngle),
+  );
+  for (const point of outer) shape.lineTo(point.x, point.y);
+
+  const arcSteps = Math.max(2, Math.ceil((endAngle - startAngle) / (Math.PI / 18)));
+  for (let i = arcSteps; i >= 1; i--) {
+    const angle = startAngle + ((endAngle - startAngle) * i) / arcSteps;
+    shape.lineTo(innerRadius * Math.cos(angle), innerRadius * Math.sin(angle));
+  }
+  shape.closePath();
+  return { shape, outer };
+}
+
+function roundedRectGeometry(width: number, height: number, radius: number): THREE.ShapeGeometry {
+  const w = Math.max(width, 0.001) / 2;
+  const h = Math.max(height, 0.001) / 2;
+  const r = Math.max(0, Math.min(radius, Math.min(w, h)));
+  const shape = new THREE.Shape();
+  shape.moveTo(-w + r, -h);
+  shape.lineTo(w - r, -h);
+  shape.quadraticCurveTo(w, -h, w, -h + r);
+  shape.lineTo(w, h - r);
+  shape.quadraticCurveTo(w, h, w - r, h);
+  shape.lineTo(-w + r, h);
+  shape.quadraticCurveTo(-w, h, -w, h - r);
+  shape.lineTo(-w, -h + r);
+  shape.quadraticCurveTo(-w, -h, -w + r, -h);
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape, 4);
+}
+
+function sideColor(normal: THREE.Vector3): string {
+  if (normal.x > 0.5) return COLORS.red;
+  if (normal.x < -0.5) return COLORS.orange;
+  if (normal.z > 0.5) return COLORS.green;
+  return COLORS.blue;
+}
+
 export class Square1View implements PuzzleView {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private pieceRoot: THREE.Group;
+  private pieces: PieceGroup[] = [];
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private resizeObserver: ResizeObserver;
   private raf = 0;
   private state = '001223445667899abbcddeff1';
   private activeAnimation: ActiveAnimation | null = null;
+  private environment: THREE.Texture | null = null;
 
-  private wedgeGeos: Record<1 | 2, THREE.ExtrudeGeometry>;
-  private sideMat: THREE.MeshStandardMaterial;
-  private capMats = new Map<string, THREE.MeshStandardMaterial>();
-  private coreMats: THREE.MeshStandardMaterial[] = [];
-  private coreGeos: THREE.BufferGeometry[] = [];
+  private geometries: THREE.BufferGeometry[] = [];
+  private materials: THREE.Material[] = [];
+  private bodyMaterial!: THREE.MeshPhysicalMaterial;
+  private topStickerMaterial!: THREE.MeshPhysicalMaterial;
+  private bottomStickerMaterial!: THREE.MeshPhysicalMaterial;
+  private sideMaterials = new Map<string, THREE.MeshPhysicalMaterial>();
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -146,47 +237,45 @@ export class Square1View implements PuzzleView {
 
     const w = Math.max(container.clientWidth, 300);
     const h = Math.max(container.clientHeight, 300);
-    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 100);
-    this.camera.position.set(4.6, 4.9, 6.6);
-    this.camera.lookAt(0, 0, 0);
+    this.camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 100);
+    this.camera.position.copy(DEFAULT_CAMERA_DIR);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.className = 'cube-canvas';
-    this.renderer.domElement.setAttribute('aria-label', "Interactive 3D Square-1 puzzle");
+    this.renderer.domElement.setAttribute(
+      'aria-label',
+      'Interactive 3D Square-1 puzzle',
+    );
     container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
+    this.controls.dampingFactor = 0.075;
     this.controls.enablePan = false;
-    this.controls.minDistance = 4.6;
-    this.controls.maxDistance = 15;
-    this.controls.rotateSpeed = 0.75;
-    this.controls.zoomSpeed = 0.8;
+    this.controls.minDistance = 3.6;
+    this.controls.maxDistance = 16;
+    this.controls.rotateSpeed = 0.68;
+    this.controls.zoomSpeed = 0.9;
+    this.controls.minPolarAngle = 0.06;
+    this.controls.maxPolarAngle = Math.PI - 0.06;
     this.controls.target.set(0, 0, 0);
 
-    this.scene.add(new THREE.AmbientLight(0xffffff, 1.45));
-    const key = new THREE.DirectionalLight(0xffffff, 2.25);
-    key.position.set(6, 9, 7);
-    this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0x9db8ff, 1.05);
-    fill.position.set(-7, -3, -5);
-    this.scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xffffff, 0.7);
-    rim.position.set(-4, 6, -7);
-    this.scene.add(rim);
-
-    this.wedgeGeos = { 1: makeWedgeGeometry(1), 2: makeWedgeGeometry(2) };
-    this.sideMat = new THREE.MeshStandardMaterial({
-      color: 0x0d1117,
-      roughness: 0.46,
-      metalness: 0.12,
-    });
+    this.setupEnvironment();
+    this.setupMaterials();
+    this.buildPieces();
     this.buildCore();
-    this.rebuildFromState();
+    this.updatePieceTransforms();
     this.fitCamera(false);
 
     this.resizeObserver = new ResizeObserver(() => this.onResize());
@@ -194,38 +283,266 @@ export class Square1View implements PuzzleView {
     this.loop();
   }
 
-  private buildCore(): void {
-    const coreMat = new THREE.MeshStandardMaterial({ color: 0x202838, roughness: 0.38, metalness: 0.55 });
-    const hubMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.32, metalness: 0.65 });
-    const hubGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.54, 32);
-    const bandGeo = new THREE.CylinderGeometry(0.185, 0.185, 0.055, 32);
-    const capGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.565, 24);
-    this.coreGeos.push(hubGeo, bandGeo, capGeo);
-    this.coreMats.push(coreMat, hubMat);
-    const hub = new THREE.Mesh(hubGeo, coreMat);
-    const band = new THREE.Mesh(bandGeo, hubMat);
-    const cap = new THREE.Mesh(capGeo, hubMat);
-    this.scene.add(hub, band, cap);
-  }
-
-  private capMaterial(piece: number, layer: 'top' | 'bottom'): THREE.MeshStandardMaterial {
-    const key = `${piece}-${layer}`;
-    let mat = this.capMats.get(key);
-    if (mat) return mat;
-    const color = new THREE.Color(PIECE_COLORS[piece] ?? '#cbd5e1');
-    if (layer === 'bottom') color.multiplyScalar(0.78);
-    mat = new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.34,
-      metalness: 0.04,
-      side: THREE.FrontSide,
+  private setupEnvironment(): void {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.environment = pmrem.fromScene(room, 0.04).texture;
+    this.scene.environment = this.environment;
+    this.scene.environmentIntensity = 0.52;
+    pmrem.dispose();
+    room.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) mat.dispose();
     });
-    this.capMats.set(key, mat);
-    return mat;
+
+    this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x7d705c, 0.7));
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.14));
+
+    const key = new THREE.DirectionalLight(0xffffff, 2.35);
+    key.position.set(5.4, 8.6, 6.2);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.left = -3.6;
+    key.shadow.camera.right = 3.6;
+    key.shadow.camera.top = 3.6;
+    key.shadow.camera.bottom = -3.6;
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 20;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.018;
+    this.scene.add(key);
+
+    const fill = new THREE.DirectionalLight(0xdbe7ff, 0.85);
+    fill.position.set(-6.5, -2.8, -4.5);
+    this.scene.add(fill);
+
+    const underFill = new THREE.DirectionalLight(0xfff2d2, 1.35);
+    underFill.position.set(3.2, -7.5, 5.2);
+    this.scene.add(underFill);
+
+    const rim = new THREE.DirectionalLight(0xffffff, 1.1);
+    rim.position.set(-3.5, 5.5, -7.5);
+    this.scene.add(rim);
+
+    const shadowGeo = new THREE.PlaneGeometry(8, 8);
+    const shadowMat = new THREE.ShadowMaterial({
+      color: 0x000000,
+      opacity: 0.32,
+      transparent: true,
+    });
+    this.geometries.push(shadowGeo);
+    this.materials.push(shadowMat);
+    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = -0.62;
+    shadow.receiveShadow = true;
+    this.scene.add(shadow);
   }
 
-  private rebuildFromState(): void {
-    for (const child of [...this.pieceRoot.children]) this.pieceRoot.remove(child);
+  private setupMaterials(): void {
+    this.bodyMaterial = this.trackMaterial(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x06080b,
+        roughness: 0.68,
+        metalness: 0.02,
+        clearcoat: 0.05,
+        clearcoatRoughness: 0.55,
+        envMapIntensity: 0.22,
+      }),
+    );
+    this.topStickerMaterial = this.trackMaterial(
+      new THREE.MeshPhysicalMaterial({
+        color: COLORS.top,
+        roughness: 0.46,
+        metalness: 0,
+        specularIntensity: 0.35,
+        clearcoat: 0.04,
+        clearcoatRoughness: 0.45,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.bottomStickerMaterial = this.trackMaterial(
+      new THREE.MeshPhysicalMaterial({
+        color: COLORS.bottom,
+        roughness: 0.46,
+        metalness: 0,
+        specularIntensity: 0.35,
+        clearcoat: 0.04,
+        clearcoatRoughness: 0.45,
+        side: THREE.DoubleSide,
+      }),
+    );
+  }
+
+  private trackMaterial<T extends THREE.Material>(material: T): T {
+    this.materials.push(material);
+    return material;
+  }
+
+  private trackGeometry<T extends THREE.BufferGeometry>(geometry: T): T {
+    this.geometries.push(geometry);
+    return geometry;
+  }
+
+  private sideMaterial(color: string): THREE.MeshPhysicalMaterial {
+    let material = this.sideMaterials.get(color);
+    if (material) return material;
+    material = this.trackMaterial(
+      new THREE.MeshPhysicalMaterial({
+        color,
+        roughness: 0.46,
+        metalness: 0,
+        specularIntensity: 0.35,
+        clearcoat: 0.04,
+        clearcoatRoughness: 0.45,
+      }),
+    );
+    this.sideMaterials.set(color, material);
+    return material;
+  }
+
+  private buildPieces(): void {
+    for (let piece = 0; piece < 16; piece++) {
+      const home = HOME[piece];
+      if (!home) continue;
+      const group = new THREE.Group() as PieceGroup;
+      group.userData = {
+        piece,
+        layer: home.layer,
+        startSlot: home.startSlot,
+        span: home.span,
+      };
+
+      const { start, end } = pieceAngles(home.layer, home.startSlot, home.span);
+
+      const body = makePieceShape(
+        start + BODY_ANGLE_PAD,
+        end - BODY_ANGLE_PAD,
+        CUBE_HALF - BODY_EDGE_INSET,
+        INNER_RADIUS,
+      );
+      const bodyGeometry = this.trackGeometry(
+        new THREE.ExtrudeGeometry(body.shape, {
+          depth: LAYER_HEIGHT,
+          bevelEnabled: true,
+          bevelThickness: BODY_BEVEL,
+          bevelSize: BODY_BEVEL,
+          bevelSegments: 2,
+          curveSegments: 2,
+          steps: 1,
+        }),
+      );
+      bodyGeometry.translate(0, 0, -LAYER_HEIGHT / 2);
+      bodyGeometry.rotateX(-Math.PI / 2);
+      const bodyMesh = new THREE.Mesh(bodyGeometry, this.bodyMaterial);
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+      group.add(bodyMesh);
+
+      const cap = makePieceShape(
+        start + STICKER_ANGLE_PAD,
+        end - STICKER_ANGLE_PAD,
+        CUBE_HALF - STICKER_EDGE_INSET,
+        INNER_RADIUS + STICKER_INNER_GAP,
+      );
+      const capGeometry = this.trackGeometry(new THREE.ShapeGeometry(cap.shape, 2));
+      const capMesh = new THREE.Mesh(
+        capGeometry,
+        home.layer === 'top' ? this.topStickerMaterial : this.bottomStickerMaterial,
+      );
+      capMesh.rotation.x = -Math.PI / 2;
+      capMesh.position.y =
+        (home.layer === 'top' ? 1 : -1) * (LAYER_HEIGHT / 2 + CAP_LIFT);
+      capMesh.receiveShadow = true;
+      group.add(capMesh);
+
+      for (let i = 0; i < body.outer.length - 1; i++) {
+        const a = body.outer[i];
+        const b = body.outer[i + 1];
+        if (!a || !b) continue;
+        const aw = new THREE.Vector3(a.x, 0, -a.y);
+        const bw = new THREE.Vector3(b.x, 0, -b.y);
+        const length = aw.distanceTo(bw);
+        if (length < 0.03) continue;
+
+        let normal: THREE.Vector3;
+        if (Math.abs(a.x - b.x) < 1e-4) {
+          normal = new THREE.Vector3(Math.sign(a.x), 0, 0);
+        } else {
+          normal = new THREE.Vector3(0, 0, -Math.sign(a.y));
+        }
+
+        const direction = bw.clone().sub(aw).normalize();
+        const up = normal.clone().cross(direction);
+        if (up.y < 0) {
+          direction.negate();
+          up.copy(normal).cross(direction);
+        }
+        up.normalize();
+
+        const stickerGeometry = this.trackGeometry(
+          roundedRectGeometry(
+            length - SIDE_STICKER_MARGIN * 2,
+            SIDE_STICKER_HEIGHT,
+            0.035,
+          ),
+        );
+        const sticker = new THREE.Mesh(
+          stickerGeometry,
+          this.sideMaterial(sideColor(normal)),
+        );
+        sticker.receiveShadow = true;
+        sticker.quaternion.setFromRotationMatrix(
+          new THREE.Matrix4().makeBasis(direction, up, normal),
+        );
+        sticker.position.set(
+          (aw.x + bw.x) / 2 + normal.x * SIDE_STICKER_OFFSET,
+          0,
+          (aw.z + bw.z) / 2 + normal.z * SIDE_STICKER_OFFSET,
+        );
+        group.add(sticker);
+      }
+
+      this.pieces[piece] = group;
+      this.pieceRoot.add(group);
+    }
+  }
+
+  private buildCore(): void {
+    const hubMaterial = this.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x171b23,
+        roughness: 0.3,
+        metalness: 0.72,
+      }),
+    );
+    const hubGeometry = this.trackGeometry(
+      new THREE.CylinderGeometry(0.172, 0.172, 0.645, 40),
+    );
+    const hub = new THREE.Mesh(hubGeometry, hubMaterial);
+    hub.castShadow = true;
+    hub.receiveShadow = true;
+    this.scene.add(hub);
+
+    const screwMaterial = this.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xa9b3c2,
+        roughness: 0.24,
+        metalness: 0.9,
+      }),
+    );
+    const screwGeometry = this.trackGeometry(
+      new THREE.CylinderGeometry(0.054, 0.054, 0.655, 24),
+    );
+    const screw = new THREE.Mesh(screwGeometry, screwMaterial);
+    screw.castShadow = true;
+    this.scene.add(screw);
+  }
+
+  private updatePieceTransforms(): void {
     let state: Sq1State;
     try {
       state = decodeSq1State(this.state);
@@ -233,31 +550,48 @@ export class Square1View implements PuzzleView {
       return;
     }
     for (let piece = 0; piece < 16; piece++) {
+      const group = this.pieces[piece];
+      if (!group) continue;
       const placed = placementOfPiece(state, piece);
-      if (!placed) continue;
-      const group = new THREE.Group() as PieceGroup;
-      group.userData = { piece, ...placed };
-      group.position.y = placed.layer === 'top' ? TOP_Y : BOTTOM_Y;
-      const mesh = new THREE.Mesh(this.wedgeGeos[placed.span], [
-        this.capMaterial(piece, placed.layer),
-        this.sideMat,
-      ]);
-      // Top slots increase in angle around +Y; bottom slots are mirrored so
-      // that `/` is a physical 180-degree turn around the horizontal X axis.
-      if (placed.layer === 'top') {
-        mesh.rotation.y = placed.startSlot * SLOT_ANGLE;
-      } else {
-        mesh.rotation.y = -(placed.startSlot + placed.span) * SLOT_ANGLE;
+      if (!placed) {
+        group.visible = false;
+        continue;
       }
-      group.add(mesh);
-      this.pieceRoot.add(group);
+      group.visible = true;
+      group.userData.layer = placed.layer;
+      group.userData.startSlot = placed.startSlot;
+      group.userData.span = placed.span;
+
+      const home = HOME[piece];
+      if (!home) continue;
+      const homeAngles = pieceAngles(home.layer, home.startSlot, home.span);
+      const currentAngles = pieceAngles(placed.layer, placed.startSlot, placed.span);
+      if (placed.layer === home.layer) {
+        const angle = currentAngles.start - homeAngles.start;
+        group.quaternion.setFromAxisAngle(Y_AXIS, angle);
+      } else {
+        // Flipping between layers is a half-turn about the horizontal axis
+        // that carries the home arc onto the current arc.
+        const bisector = (homeAngles.start + currentAngles.end) / 2;
+        const axis = new THREE.Vector3(
+          Math.cos(bisector),
+          0,
+          -Math.sin(bisector),
+        );
+        group.quaternion.setFromAxisAngle(axis, Math.PI);
+      }
+      group.position.set(
+        0,
+        placed.layer === 'top' ? LAYER_CENTER : -LAYER_CENTER,
+        0,
+      );
     }
   }
 
   setState(state: string): void {
     if (this.activeAnimation) this.finishAnimation();
     this.state = state;
-    this.rebuildFromState();
+    this.updatePieceTransforms();
   }
 
   getState(): string {
@@ -304,11 +638,9 @@ export class Square1View implements PuzzleView {
       const affected = new Set<number>();
       for (let i = 6; i < 12; i++) affected.add(parsed.slots[i]);
       for (let i = 12; i < 18; i++) affected.add(parsed.slots[i]);
-      for (const child of [...this.pieceRoot.children]) {
-        if (child === slashSpin) continue;
-        const piece = (child as PieceGroup).userData?.piece;
-        if (typeof piece === 'number' && affected.has(piece)) {
-          slashSpin.attach(child);
+      for (const group of this.pieces) {
+        if (group.visible && affected.has(group.userData.piece)) {
+          slashSpin.attach(group);
         }
       }
       return new Promise<void>((resolve) => {
@@ -317,7 +649,7 @@ export class Square1View implements PuzzleView {
           x: 0,
           y: 0,
           start: performance.now(),
-          duration: Math.max(durationMs * 1.25, 1),
+          duration: Math.max(durationMs * 1.3, 1),
           topSpin: null,
           bottomSpin: null,
           slashSpin,
@@ -333,11 +665,10 @@ export class Square1View implements PuzzleView {
     const topSpin = new THREE.Group();
     const bottomSpin = new THREE.Group();
     this.pieceRoot.add(topSpin, bottomSpin);
-    for (const child of [...this.pieceRoot.children]) {
-      if (child === topSpin || child === bottomSpin) continue;
-      const layer = (child as PieceGroup).userData?.layer;
-      if (layer === 'top') topSpin.attach(child);
-      else if (layer === 'bottom') bottomSpin.attach(child);
+    for (const group of this.pieces) {
+      if (!group.visible) continue;
+      if (group.userData.layer === 'top') topSpin.attach(group);
+      else bottomSpin.attach(group);
     }
     return new Promise<void>((resolve) => {
       this.activeAnimation = {
@@ -358,10 +689,12 @@ export class Square1View implements PuzzleView {
     const anim = this.activeAnimation;
     if (!anim) return;
     this.activeAnimation = null;
-    anim.topSpin?.removeFromParent();
-    anim.bottomSpin?.removeFromParent();
-    anim.slashSpin?.removeFromParent();
-    this.rebuildFromState();
+    for (const spin of [anim.topSpin, anim.bottomSpin, anim.slashSpin]) {
+      if (!spin) continue;
+      for (const child of [...spin.children]) this.pieceRoot.attach(child);
+      spin.removeFromParent();
+    }
+    this.updatePieceTransforms();
     anim.resolve();
   }
 
@@ -369,14 +702,21 @@ export class Square1View implements PuzzleView {
     if (this.activeAnimation) this.finishAnimation();
   }
 
+  private cameraDistance(aspect: number): number {
+    const radius = 1.55;
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(aspect, 0.1));
+    const fit = Math.min(vFov, hFov);
+    return (radius / Math.sin(fit / 2)) * 1.07;
+  }
+
   private fitCamera(resetDirection: boolean): void {
     const w = Math.max(this.container.clientWidth, 1);
     const h = Math.max(this.container.clientHeight, 1);
     const aspect = w / h;
-    if (resetDirection) this.camera.position.set(4.6, 4.9, 6.6);
-    const dir = this.camera.position.clone().normalize();
-    const dist = aspect < 0.85 ? 11.8 : aspect < 1.15 ? 10.4 : 9.2;
-    this.camera.position.copy(dir.multiplyScalar(dist));
+    if (resetDirection) this.camera.position.copy(DEFAULT_CAMERA_DIR);
+    const direction = this.camera.position.clone().normalize();
+    this.camera.position.copy(direction.multiplyScalar(this.cameraDistance(aspect)));
     this.camera.lookAt(0, 0, 0);
     this.controls.update();
   }
@@ -393,10 +733,12 @@ export class Square1View implements PuzzleView {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
-    const dir = this.camera.position.clone().normalize();
-    const target = w / h < 0.85 ? 11.8 : w / h < 1.15 ? 10.4 : 9.2;
+    const target = this.cameraDistance(this.camera.aspect);
+    const direction = this.camera.position.clone().normalize();
     const current = this.camera.position.length();
-    if (Math.abs(current - target) > 1.5) this.camera.position.copy(dir.multiplyScalar(target));
+    if (current < target * 0.75 || current > target * 1.35) {
+      this.camera.position.copy(direction.multiplyScalar(target));
+    }
     this.controls.update();
   }
 
@@ -407,17 +749,15 @@ export class Square1View implements PuzzleView {
       const t = Math.min(1, (performance.now() - anim.start) / anim.duration);
       const eased = easeInOutCubic(t);
       if (anim.kind === 'slash' && anim.slashSpin) {
-        anim.slashSpin.rotation.x = Math.PI * eased;
+        anim.slashSpin.quaternion.setFromAxisAngle(SLASH_AXIS, Math.PI * eased);
       } else if (anim.kind === 'twist') {
         if (anim.topSpin) anim.topSpin.rotation.y = anim.x * SLOT_ANGLE * eased;
         if (anim.bottomSpin) anim.bottomSpin.rotation.y = -anim.y * SLOT_ANGLE * eased;
       }
+      if (t >= 1) this.finishAnimation();
     }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
-    if (anim && (performance.now() - anim.start) / anim.duration >= 1) {
-      this.finishAnimation();
-    }
   };
 
   dispose(): void {
@@ -425,12 +765,9 @@ export class Square1View implements PuzzleView {
     this.cancelAnimation();
     this.resizeObserver.disconnect();
     this.controls.dispose();
-    this.wedgeGeos[1].dispose();
-    this.wedgeGeos[2].dispose();
-    this.sideMat.dispose();
-    this.capMats.forEach((m) => m.dispose());
-    this.coreGeos.forEach((g) => g.dispose());
-    this.coreMats.forEach((m) => m.dispose());
+    this.environment?.dispose();
+    for (const geometry of this.geometries) geometry.dispose();
+    for (const material of this.materials) material.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
