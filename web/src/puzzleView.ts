@@ -1,5 +1,5 @@
 // Renderer-agnostic puzzle view contract. Cube3D implements this for 3x3 and
-// Square1View implements it for the two-layer Square-1 puzzle.
+// Square1View implements it for the Square-1 puzzle.
 export interface PuzzleView {
   setState(state: string): void;
   getState(): string;

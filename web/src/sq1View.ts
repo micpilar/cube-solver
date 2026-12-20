@@ -12,13 +12,17 @@ import {
 
 const SLOT_ANGLE = Math.PI / 6;
 const CUBE_HALF = 1;
-const LAYER_HEIGHT = 0.3;
-const LAYER_GAP = 0.06;
-const LAYER_CENTER = LAYER_HEIGHT / 2 + LAYER_GAP / 2;
+const LAYER_HEIGHT = 0.64;
+const LAYER_GAP = 0.02;
+const BODY_BEVEL = 0.006;
+// The middle layer sits at y=0, so the outer layers are one full layer plus
+// the gap and bevel overhang away from the centre.
+const LAYER_CENTER = LAYER_HEIGHT + LAYER_GAP + 2 * BODY_BEVEL;
 const BASE_ANGLE = Math.PI / 12;
 // Top slots advance with increasing shape angle; bottom slots run the opposite
 // way. This mirrors the canonical engine, where a slash swaps top slots 6..11
-// with bottom slots 0..5 in order, and makes the slash a rigid 180-degree flip.
+// with bottom slots 12..17 in order, and makes the slash a rigid 180-degree
+// flip.
 const SLASH_AXIS_ANGLE = BASE_ANGLE + Math.PI / 2;
 const SLASH_AXIS = new THREE.Vector3(
   Math.cos(SLASH_AXIS_ANGLE),
@@ -27,17 +31,24 @@ const SLASH_AXIS = new THREE.Vector3(
 ).normalize();
 const INNER_RADIUS = 0.185;
 const BODY_ANGLE_PAD = 0.018;
+const MIDDLE_CUT_PAD = 0.012;
+// The middle layer is split by the vertical slice plane. In shape coordinates
+// the plane runs through the origin at 15 degrees and 195 degrees (the slot 5/6
+// and 11/0 boundaries), so each half is a 180-degree trapezoidal sector. The
+// movable half owns the front face; the fixed half owns the back face.
+const MIDDLE_CUT_ANGLE = Math.PI / 12;
+const MIDDLE_CUT_OPPOSITE = MIDDLE_CUT_ANGLE + Math.PI;
 const STICKER_ANGLE_PAD = 0.034;
 const BODY_EDGE_INSET = 0.008;
-const BODY_BEVEL = 0.006;
 const STICKER_EDGE_INSET = 0.047;
 const STICKER_INNER_GAP = 0.042;
 const CAP_LIFT = BODY_BEVEL + 0.0025;
 const SIDE_STICKER_OFFSET = BODY_BEVEL + 0.0012;
 const SIDE_STICKER_MARGIN = 0.042;
 const SIDE_STICKER_HEIGHT = LAYER_HEIGHT - 0.085;
+const CUBE_TOTAL_HALF = LAYER_CENTER + LAYER_HEIGHT / 2 + BODY_BEVEL;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
-const DEFAULT_CAMERA_DIR = new THREE.Vector3(4.4, 4.45, 6.35).normalize();
+const DEFAULT_CAMERA_DIR = new THREE.Vector3(4.6, 4.8, 6.6).normalize();
 const SOLVED_STATE = decodeSq1State('001223445667899abbcddeff1');
 
 const COLORS = {
@@ -214,6 +225,8 @@ export class Square1View implements PuzzleView {
   private scene: THREE.Scene;
   private pieceRoot: THREE.Group;
   private pieces: PieceGroup[] = [];
+  private middleFixed: THREE.Group | null = null;
+  private middleMovable: THREE.Group | null = null;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private resizeObserver: ResizeObserver;
@@ -263,8 +276,8 @@ export class Square1View implements PuzzleView {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.075;
     this.controls.enablePan = false;
-    this.controls.minDistance = 3.6;
-    this.controls.maxDistance = 16;
+    this.controls.minDistance = 4.2;
+    this.controls.maxDistance = 20;
     this.controls.rotateSpeed = 0.68;
     this.controls.zoomSpeed = 0.9;
     this.controls.minPolarAngle = 0.06;
@@ -274,6 +287,7 @@ export class Square1View implements PuzzleView {
     this.setupEnvironment();
     this.setupMaterials();
     this.buildPieces();
+    this.buildMiddleLayer();
     this.buildCore();
     this.updatePieceTransforms();
     this.fitCamera(false);
@@ -337,7 +351,7 @@ export class Square1View implements PuzzleView {
     this.materials.push(shadowMat);
     const shadow = new THREE.Mesh(shadowGeo, shadowMat);
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = -0.62;
+    shadow.position.y = -CUBE_TOTAL_HALF - 0.08;
     shadow.receiveShadow = true;
     this.scene.add(shadow);
   }
@@ -404,111 +418,139 @@ export class Square1View implements PuzzleView {
     return material;
   }
 
+  private createPieceGroup(
+    body: PieceShape,
+    cap: PieceShape | null,
+    capMaterial: THREE.Material | null,
+    capY: number,
+  ): THREE.Group {
+    const group = new THREE.Group();
+    const bodyGeometry = this.trackGeometry(
+      new THREE.ExtrudeGeometry(body.shape, {
+        depth: LAYER_HEIGHT,
+        bevelEnabled: true,
+        bevelThickness: BODY_BEVEL,
+        bevelSize: BODY_BEVEL,
+        bevelSegments: 2,
+        curveSegments: 2,
+        steps: 1,
+      }),
+    );
+    bodyGeometry.translate(0, 0, -LAYER_HEIGHT / 2);
+    bodyGeometry.rotateX(-Math.PI / 2);
+    const bodyMesh = new THREE.Mesh(bodyGeometry, this.bodyMaterial);
+    bodyMesh.castShadow = true;
+    bodyMesh.receiveShadow = true;
+    group.add(bodyMesh);
+
+    if (cap && capMaterial) {
+      const capGeometry = this.trackGeometry(new THREE.ShapeGeometry(cap.shape, 2));
+      const capMesh = new THREE.Mesh(capGeometry, capMaterial);
+      capMesh.rotation.x = -Math.PI / 2;
+      capMesh.position.y = capY;
+      capMesh.receiveShadow = true;
+      group.add(capMesh);
+    }
+
+    for (let i = 0; i < body.outer.length - 1; i++) {
+      const a = body.outer[i];
+      const b = body.outer[i + 1];
+      if (!a || !b) continue;
+      const aw = new THREE.Vector3(a.x, 0, -a.y);
+      const bw = new THREE.Vector3(b.x, 0, -b.y);
+      const length = aw.distanceTo(bw);
+      if (length < 0.03) continue;
+
+      let normal: THREE.Vector3;
+      if (Math.abs(a.x - b.x) < 1e-4) {
+        normal = new THREE.Vector3(Math.sign(a.x), 0, 0);
+      } else {
+        normal = new THREE.Vector3(0, 0, -Math.sign(a.y));
+      }
+
+      const direction = bw.clone().sub(aw).normalize();
+      const up = normal.clone().cross(direction);
+      if (up.y < 0) {
+        direction.negate();
+        up.copy(normal).cross(direction);
+      }
+      up.normalize();
+
+      const stickerGeometry = this.trackGeometry(
+        roundedRectGeometry(
+          length - SIDE_STICKER_MARGIN * 2,
+          SIDE_STICKER_HEIGHT,
+          0.035,
+        ),
+      );
+      const sticker = new THREE.Mesh(
+        stickerGeometry,
+        this.sideMaterial(sideColor(normal)),
+      );
+      sticker.receiveShadow = true;
+      sticker.quaternion.setFromRotationMatrix(
+        new THREE.Matrix4().makeBasis(direction, up, normal),
+      );
+      sticker.position.set(
+        (aw.x + bw.x) / 2 + normal.x * SIDE_STICKER_OFFSET,
+        0,
+        (aw.z + bw.z) / 2 + normal.z * SIDE_STICKER_OFFSET,
+      );
+      group.add(sticker);
+    }
+
+    return group;
+  }
+
   private buildPieces(): void {
     for (let piece = 0; piece < 16; piece++) {
       const home = HOME[piece];
       if (!home) continue;
-      const group = new THREE.Group() as PieceGroup;
+      const { start, end } = pieceAngles(home.layer, home.startSlot, home.span);
+      const group = this.createPieceGroup(
+        makePieceShape(
+          start + BODY_ANGLE_PAD,
+          end - BODY_ANGLE_PAD,
+          CUBE_HALF - BODY_EDGE_INSET,
+          INNER_RADIUS,
+        ),
+        makePieceShape(
+          start + STICKER_ANGLE_PAD,
+          end - STICKER_ANGLE_PAD,
+          CUBE_HALF - STICKER_EDGE_INSET,
+          INNER_RADIUS + STICKER_INNER_GAP,
+        ),
+        home.layer === 'top' ? this.topStickerMaterial : this.bottomStickerMaterial,
+        (home.layer === 'top' ? 1 : -1) * (LAYER_HEIGHT / 2 + CAP_LIFT),
+      ) as PieceGroup;
       group.userData = {
         piece,
         layer: home.layer,
         startSlot: home.startSlot,
         span: home.span,
       };
-
-      const { start, end } = pieceAngles(home.layer, home.startSlot, home.span);
-
-      const body = makePieceShape(
-        start + BODY_ANGLE_PAD,
-        end - BODY_ANGLE_PAD,
-        CUBE_HALF - BODY_EDGE_INSET,
-        INNER_RADIUS,
-      );
-      const bodyGeometry = this.trackGeometry(
-        new THREE.ExtrudeGeometry(body.shape, {
-          depth: LAYER_HEIGHT,
-          bevelEnabled: true,
-          bevelThickness: BODY_BEVEL,
-          bevelSize: BODY_BEVEL,
-          bevelSegments: 2,
-          curveSegments: 2,
-          steps: 1,
-        }),
-      );
-      bodyGeometry.translate(0, 0, -LAYER_HEIGHT / 2);
-      bodyGeometry.rotateX(-Math.PI / 2);
-      const bodyMesh = new THREE.Mesh(bodyGeometry, this.bodyMaterial);
-      bodyMesh.castShadow = true;
-      bodyMesh.receiveShadow = true;
-      group.add(bodyMesh);
-
-      const cap = makePieceShape(
-        start + STICKER_ANGLE_PAD,
-        end - STICKER_ANGLE_PAD,
-        CUBE_HALF - STICKER_EDGE_INSET,
-        INNER_RADIUS + STICKER_INNER_GAP,
-      );
-      const capGeometry = this.trackGeometry(new THREE.ShapeGeometry(cap.shape, 2));
-      const capMesh = new THREE.Mesh(
-        capGeometry,
-        home.layer === 'top' ? this.topStickerMaterial : this.bottomStickerMaterial,
-      );
-      capMesh.rotation.x = -Math.PI / 2;
-      capMesh.position.y =
-        (home.layer === 'top' ? 1 : -1) * (LAYER_HEIGHT / 2 + CAP_LIFT);
-      capMesh.receiveShadow = true;
-      group.add(capMesh);
-
-      for (let i = 0; i < body.outer.length - 1; i++) {
-        const a = body.outer[i];
-        const b = body.outer[i + 1];
-        if (!a || !b) continue;
-        const aw = new THREE.Vector3(a.x, 0, -a.y);
-        const bw = new THREE.Vector3(b.x, 0, -b.y);
-        const length = aw.distanceTo(bw);
-        if (length < 0.03) continue;
-
-        let normal: THREE.Vector3;
-        if (Math.abs(a.x - b.x) < 1e-4) {
-          normal = new THREE.Vector3(Math.sign(a.x), 0, 0);
-        } else {
-          normal = new THREE.Vector3(0, 0, -Math.sign(a.y));
-        }
-
-        const direction = bw.clone().sub(aw).normalize();
-        const up = normal.clone().cross(direction);
-        if (up.y < 0) {
-          direction.negate();
-          up.copy(normal).cross(direction);
-        }
-        up.normalize();
-
-        const stickerGeometry = this.trackGeometry(
-          roundedRectGeometry(
-            length - SIDE_STICKER_MARGIN * 2,
-            SIDE_STICKER_HEIGHT,
-            0.035,
-          ),
-        );
-        const sticker = new THREE.Mesh(
-          stickerGeometry,
-          this.sideMaterial(sideColor(normal)),
-        );
-        sticker.receiveShadow = true;
-        sticker.quaternion.setFromRotationMatrix(
-          new THREE.Matrix4().makeBasis(direction, up, normal),
-        );
-        sticker.position.set(
-          (aw.x + bw.x) / 2 + normal.x * SIDE_STICKER_OFFSET,
-          0,
-          (aw.z + bw.z) / 2 + normal.z * SIDE_STICKER_OFFSET,
-        );
-        group.add(sticker);
-      }
-
       this.pieces[piece] = group;
       this.pieceRoot.add(group);
     }
+  }
+
+  private buildMiddleLayer(): void {
+    const half = CUBE_HALF - BODY_EDGE_INSET;
+    const fixedBody = makePieceShape(
+      MIDDLE_CUT_ANGLE + MIDDLE_CUT_PAD,
+      MIDDLE_CUT_OPPOSITE - MIDDLE_CUT_PAD,
+      half,
+      INNER_RADIUS,
+    );
+    const movableBody = makePieceShape(
+      MIDDLE_CUT_OPPOSITE + MIDDLE_CUT_PAD,
+      MIDDLE_CUT_ANGLE + Math.PI * 2 - MIDDLE_CUT_PAD,
+      half,
+      INNER_RADIUS,
+    );
+    this.middleFixed = this.createPieceGroup(fixedBody, null, null, 0);
+    this.middleMovable = this.createPieceGroup(movableBody, null, null, 0);
+    this.pieceRoot.add(this.middleFixed, this.middleMovable);
   }
 
   private buildCore(): void {
@@ -520,7 +562,7 @@ export class Square1View implements PuzzleView {
       }),
     );
     const hubGeometry = this.trackGeometry(
-      new THREE.CylinderGeometry(0.172, 0.172, 0.645, 40),
+      new THREE.CylinderGeometry(0.172, 0.172, CUBE_TOTAL_HALF * 2 - 0.02, 40),
     );
     const hub = new THREE.Mesh(hubGeometry, hubMaterial);
     hub.castShadow = true;
@@ -535,7 +577,7 @@ export class Square1View implements PuzzleView {
       }),
     );
     const screwGeometry = this.trackGeometry(
-      new THREE.CylinderGeometry(0.054, 0.054, 0.655, 24),
+      new THREE.CylinderGeometry(0.054, 0.054, CUBE_TOTAL_HALF * 2 - 0.006, 24),
     );
     const screw = new THREE.Mesh(screwGeometry, screwMaterial);
     screw.castShadow = true;
@@ -585,6 +627,17 @@ export class Square1View implements PuzzleView {
         placed.layer === 'top' ? LAYER_CENTER : -LAYER_CENTER,
         0,
       );
+    }
+
+    if (this.middleFixed && this.middleMovable) {
+      this.middleFixed.position.set(0, 0, 0);
+      this.middleFixed.quaternion.identity();
+      this.middleMovable.position.set(0, 0, 0);
+      this.middleMovable.quaternion.identity();
+      if (!state.slice) {
+        // A slash inverts the movable middle piece; two slashes restore it.
+        this.middleMovable.quaternion.setFromAxisAngle(SLASH_AXIS, Math.PI);
+      }
     }
   }
 
@@ -643,6 +696,7 @@ export class Square1View implements PuzzleView {
           slashSpin.attach(group);
         }
       }
+      if (this.middleMovable) slashSpin.attach(this.middleMovable);
       return new Promise<void>((resolve) => {
         this.activeAnimation = {
           kind: 'slash',
@@ -703,7 +757,7 @@ export class Square1View implements PuzzleView {
   }
 
   private cameraDistance(aspect: number): number {
-    const radius = 1.55;
+    const radius = 1.78;
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(aspect, 0.1));
     const fit = Math.min(vFov, hFov);
@@ -745,6 +799,7 @@ export class Square1View implements PuzzleView {
   private loop = (): void => {
     this.raf = requestAnimationFrame(this.loop);
     const anim = this.activeAnimation;
+    let finished = false;
     if (anim) {
       const t = Math.min(1, (performance.now() - anim.start) / anim.duration);
       const eased = easeInOutCubic(t);
@@ -754,10 +809,13 @@ export class Square1View implements PuzzleView {
         if (anim.topSpin) anim.topSpin.rotation.y = anim.x * SLOT_ANGLE * eased;
         if (anim.bottomSpin) anim.bottomSpin.rotation.y = -anim.y * SLOT_ANGLE * eased;
       }
-      if (t >= 1) this.finishAnimation();
+      finished = t >= 1;
     }
     this.controls.update();
+    // Draw the final rotated frame before snapping pieces to their state so
+    // the puzzle never flashes its pre-move pose at the end of a move.
     this.renderer.render(this.scene, this.camera);
+    if (anim && finished) this.finishAnimation();
   };
 
   dispose(): void {
