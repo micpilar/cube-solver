@@ -275,6 +275,13 @@ app.
   precondition at the start and report a precondition error otherwise.
 - **Metrics:** each twist token and each slice token counts as one move, so
   `htm`, `qtm` and `moveCount` currently match.
+- **Random scrambles:** deterministic full random-state generation samples a
+  uniform cut-free state (one of the 3,678 layer-shape pairs, random corner and
+  edge permutations, and a random slice bit) and solves it with a two-phase
+  cubeshape/parity plus permutation search. Scrambles are simplified WCA
+  `(x,y)/` sequences with cstimer-comparable length and search depth; the
+  public `length` argument is accepted for API compatibility but does not
+  truncate the full random-state scramble.
 - **Playback and 3D view:** the web app renders an interactive 3D Square-1
   with orbit controls, shape animation and move playback; random scrambles
   are generated deterministically from the shared core.

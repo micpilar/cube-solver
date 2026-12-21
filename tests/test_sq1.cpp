@@ -242,6 +242,68 @@ void testStateEngine() {
     check(!sq1::isCubicSlice(nonCubic), "non-cubic fixture available");
 }
 
+void testRandomStateScrambles() {
+    const int count = 48;
+    std::set<std::string> uniqueStates;
+    std::set<std::uint32_t> uniqueShapes;
+    int nonCubic = 0;
+    int cutFree = 0;
+    int minTokens = 1000000;
+    int maxTokens = 0;
+    for (int i = 0; i < count; ++i) {
+        std::uint64_t seed = 0xc0ffee1234567890ULL +
+                             static_cast<std::uint64_t>(i) * 0x9e3779b97f4a7c15ULL;
+        std::string scramble = sq1::randomScramble(16, seed);
+        if (i < 4) {
+            check(scramble == sq1::randomScramble(16, seed),
+                  "random-state scramble deterministic per seed");
+        }
+        if (scramble.empty()) {
+            check(false, "random-state scramble non-empty");
+            continue;
+        }
+        sq1::State state;
+        std::string err;
+        if (!sq1::parseScramble(scramble, state, nullptr, &err)) {
+            check(false, "random-state scramble parses: " + err);
+            continue;
+        }
+        std::string canonical = sq1::stateToString(state);
+        sq1::State reparsed;
+        check(sq1::parseState(canonical, reparsed, &err) && reparsed == state,
+              "random-state canonical roundtrip");
+        uniqueStates.insert(canonical);
+        sq1::Shape shape = sq1::shapeOf(state);
+        uniqueShapes.insert((static_cast<std::uint32_t>(shape.top) << 12) |
+                            static_cast<std::uint32_t>(shape.bot));
+        if (!sq1::isCubicSlice(state)) ++nonCubic;
+        if (sq1::canApplySlash(state)) ++cutFree;
+        int tokens = 0;
+        for (char ch : scramble)
+            if (ch == '/' || ch == '(') ++tokens;
+        minTokens = std::min(minTokens, tokens);
+        maxTokens = std::max(maxTokens, tokens);
+    }
+    check(uniqueStates.size() >= static_cast<size_t>(count - 2),
+          "random-state scrambles produce distinct states");
+    check(uniqueShapes.size() >= 24, "random-state scrambles span many cut-free shapes");
+    check(nonCubic >= count - 4, "random-state scrambles are not cubic-biased");
+    check(cutFree == count, "random-state targets are cut-free");
+    check(minTokens >= 12 && maxTokens <= 40,
+          "random-state scramble token counts are reasonable");
+
+    // The length argument is accepted for API compatibility; small and large
+    // values still yield full random-state scrambles.
+    const int lengths[] = {-4, 0, 1, 4, 64};
+    for (int length : lengths) {
+        std::string scramble = sq1::randomScramble(length, 0xabc123ULL + static_cast<uint64_t>(length + 5));
+        sq1::State state;
+        std::string err;
+        check(sq1::parseScramble(scramble, state, nullptr, &err),
+              "random-state scramble accepts length=" + std::to_string(length) + ": " + err);
+    }
+}
+
 void testSingleStagesAndPreconditions() {
     std::string solved = sq1::stateToString(sq1::State::solved());
     struct Case { const char* method; const char* stage; };
@@ -578,7 +640,77 @@ void testSoak(int perMethod) {
     std::string err;
     const char* methods[] = {"vandenbergh", "lin"};
     const int lengths[] = {1, 4, 9, 16, 24, 32};
-    double totalMs = 0.0;
+    struct Fixture {
+        sq1::State state;
+        std::string canonical;
+    };
+    // Build a compact pool of full random-state targets, then derive one
+    // deterministic valid state per soak iteration with legal twists/slashes.
+    // This keeps thousands of distinct target states without paying the full
+    // two-phase random-state search inside the per-method soak loop.
+    std::vector<Fixture> pool;
+    int poolSize = std::min(perMethod, 128);
+    pool.reserve(static_cast<size_t>(poolSize));
+    int poolFailures = 0;
+    for (int i = 0; i < poolSize; ++i) {
+        int length = lengths[static_cast<size_t>(i) % (sizeof(lengths) / sizeof(lengths[0]))];
+        uint64_t seed = 0x123456789abcdef0ULL +
+                        static_cast<uint64_t>(i) * 0x9e3779b97f4a7c15ULL;
+        std::string scr = sq1::randomScramble(length, seed);
+        sq1::State st = sq1::State::solved();
+        if (!sq1::parseScramble(scr, st, nullptr, &err)) {
+            ++poolFailures;
+            if (poolFailures < 5) std::printf("  soak parse fail %d: %s\n", i, err.c_str());
+            continue;
+        }
+        pool.push_back(Fixture{st, sq1::stateToString(st)});
+    }
+    check(poolFailures == 0, "soak random-state fixture parse failures=" +
+                                 std::to_string(poolFailures));
+    if (pool.empty()) {
+        check(false, "soak fixture pool is non-empty");
+        return;
+    }
+    auto nextRandom = [](uint64_t& rng) {
+        uint64_t z = (rng += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    };
+    std::vector<std::string> states;
+    states.reserve(static_cast<size_t>(perMethod));
+    std::set<std::string> uniqueStates;
+    for (int i = 0; i < perMethod; ++i) {
+        sq1::State st = pool[static_cast<size_t>(i) % pool.size()].state;
+        uint64_t rng = 0x6a09e667f3bcc909ULL ^
+                       (static_cast<uint64_t>(i + 1) * 0x9e3779b97f4a7c15ULL);
+        for (int step = 0; step < 8; ++step) {
+            bool slashed = false;
+            for (int attempt = 0; attempt < 32; ++attempt) {
+                int x = static_cast<int>(nextRandom(rng) % 12u);
+                int y = static_cast<int>(nextRandom(rng) % 12u);
+                sq1::State candidate = st;
+                sq1::applyTwist(candidate, x, y);
+                if (sq1::canApplySlash(candidate)) {
+                    sq1::applySlash(candidate);
+                    st = candidate;
+                    slashed = true;
+                    break;
+                }
+            }
+            if (!slashed) {
+                int x = static_cast<int>(nextRandom(rng) % 12u);
+                int y = static_cast<int>(nextRandom(rng) % 12u);
+                sq1::applyTwist(st, x, y);
+            }
+        }
+        sq1::applyTwist(st, static_cast<int>(nextRandom(rng) % 12u),
+                        static_cast<int>(nextRandom(rng) % 12u));
+        states.push_back(sq1::stateToString(st));
+        uniqueStates.insert(states.back());
+    }
+    check(uniqueStates.size() >= (states.size() * 99 + 99) / 100,
+          "soak derived states are nearly all distinct");
     for (const char* method : methods) {
         PuzzleRunConfig cfg;
         cfg.method = method;
@@ -589,17 +721,12 @@ void testSoak(int perMethod) {
         int maxMoves = 0;
         auto t0 = std::chrono::steady_clock::now();
         for (int i = 0; i < perMethod; ++i) {
-            int length = lengths[static_cast<size_t>(i) % (sizeof(lengths) / sizeof(lengths[0]))];
-            uint64_t seed = 0x123456789abcdef0ULL +
-                            static_cast<uint64_t>(i) * 0x9e3779b97f4a7c15ULL;
-            std::string scr = sq1::randomScramble(length, seed);
-            sq1::State st = sq1::State::solved();
-            if (!sq1::parseScramble(scr, st, nullptr, &err)) {
+            const std::string& canonical = states[static_cast<size_t>(i)];
+            sq1::State input;
+            if (!sq1::parseState(canonical, input, &err)) {
                 ++failures;
-                if (failures < 5) std::printf("  soak parse fail %s %d: %s\n", method, i, err.c_str());
                 continue;
             }
-            std::string canonical = sq1::stateToString(st);
             if (!session->start(canonical, cfg, &err)) {
                 ++failures;
                 if (failures < 5)
@@ -620,7 +747,7 @@ void testSoak(int perMethod) {
                 continue;
             }
             sq1::State end;
-            if (!applySolution(st, r.solution, end) || !end.isSolved()) {
+            if (!applySolution(input, r.solution, end) || !end.isSolved()) {
                 ++failures;
                 if (failures < 5) std::printf("  soak replay fail %s %d\n", method, i);
                 continue;
@@ -638,13 +765,11 @@ void testSoak(int perMethod) {
         double ms = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - t0)
                         .count();
-        totalMs += ms;
         check(failures == 0, std::string("soak ") + method + " failures=" +
                                  std::to_string(failures));
-        std::printf("  soak %s: %d states, 0 failures expected, maxMoves=%d, %.1f ms\n", method,
-                    perMethod, maxMoves, ms);
+        std::printf("  soak %s: %d states (%zu distinct), 0 failures expected, maxMoves=%d, %.1f ms\n",
+                    method, perMethod, uniqueStates.size(), maxMoves, ms);
     }
-    (void)totalMs;
 }
 
 
@@ -741,6 +866,7 @@ int main(int argc, char** argv) {
     int perMethod = 10000;
     if (argc > 1) perMethod = std::max(1, std::atoi(argv[1]));
     testStateEngine();
+    testRandomStateScrambles();
     testSingleStagesAndPreconditions();
     testFullSolvesAndStops();
     testAdversarialShapes();

@@ -96,8 +96,11 @@ bool edgesOriented(const State& s);
 bool cornersPermuted(const State& s);
 bool edgesPermuted(const State& s);
 
-// Deterministic random scramble helpers; `length` is the approximate number
-// of twist units (defaults to 16 when <= 0).
+// Deterministic full random-state scramble: samples a uniform cut-free
+// Square-1 state (uniform layer shapes, corner/edge permutations and slice
+// bit) and returns a simplified solving sequence inverted into WCA notation.
+// `length` is accepted for API compatibility and does not truncate the
+// random-state scramble.
 std::string randomScramble(int length, uint64_t seed);
 
 } // namespace cube::sq1

@@ -128,7 +128,7 @@ registry, so promotions require changing only the descriptor and its tests.
 - [x] CLI/WASM integration: scramble and canonical-state input, plan preview,
       stage reports, metrics/token lists, exit codes, random scramble export.
 - [x] Interactive 3D Square-1 view with orbit, state colouring and move
-      playback (twists and slashes); random scramble generation.
+      playback (twists and slashes); full random-state scramble generation.
 - [x] Tests: move algebra/inverse/repeat; exhaustive valid-state checks on sampled
       short states; random-state soak (10,000 states per method in CI, 200,000
       in the nightly workflow); deterministic adversarial/jammed shapes;
