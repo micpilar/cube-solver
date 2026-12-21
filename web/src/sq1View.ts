@@ -18,12 +18,19 @@ const BODY_BEVEL = 0.006;
 // The middle layer sits at y=0, so the outer layers are one full layer plus
 // the gap and bevel overhang away from the centre.
 const LAYER_CENTER = LAYER_HEIGHT + LAYER_GAP + 2 * BODY_BEVEL;
-const BASE_ANGLE = Math.PI / 12;
-// Top slots advance with increasing shape angle; bottom slots run the opposite
-// way. This mirrors the canonical engine, where a slash swaps top slots 6..11
-// with bottom slots 12..17 in order, and makes the slash a rigid 180-degree
-// flip.
-const SLASH_AXIS_ANGLE = BASE_ANGLE + Math.PI / 2;
+// The Square-1 is shown in the standard scrambling hold: white on the bottom,
+// the slice plane vertical and edge-on, with the fixed half on the left and the
+// movable half on the right. The orange face sits on the fixed left half, so
+// its small edge pieces stay put while the right half flips.
+//
+// Shape coordinates are mapped to world space by (x, y) -> (x, 0, -y), so a
+// shape angle of -theta points at world azimuth +theta. Top slot indices advance
+// toward decreasing shape angles; bottom slot indices advance toward increasing
+// shape angles. This puts top slots 6..11 and bottom slots 0..5 in the
+// right-hand moving half, between world azimuths 225 and 45 degrees.
+const TOP_SLOT0_START = (-5 * Math.PI) / 12;
+const BOTTOM_SLOT0_START = -Math.PI / 4;
+const SLASH_AXIS_ANGLE = (5 * Math.PI) / 4;
 const SLASH_AXIS = new THREE.Vector3(
   Math.cos(SLASH_AXIS_ANGLE),
   0,
@@ -32,11 +39,11 @@ const SLASH_AXIS = new THREE.Vector3(
 const INNER_RADIUS = 0.185;
 const BODY_ANGLE_PAD = 0.018;
 const MIDDLE_CUT_PAD = 0.012;
-// The middle layer is split by the vertical slice plane. In shape coordinates
-// the plane runs through the origin at 15 degrees and 195 degrees (the slot 5/6
-// and 11/0 boundaries), so each half is a 180-degree trapezoidal sector. The
-// movable half owns the front face; the fixed half owns the back face.
-const MIDDLE_CUT_ANGLE = Math.PI / 12;
+// The middle layer is split by the vertical slice plane, which runs through
+// the front-right and back-left cube edges (world azimuths 45 and 225 degrees).
+// The fixed half owns the orange front face and the green left face; the
+// movable half owns the blue right face and the red back face.
+const MIDDLE_CUT_ANGLE = (3 * Math.PI) / 4;
 const MIDDLE_CUT_OPPOSITE = MIDDLE_CUT_ANGLE + Math.PI;
 const STICKER_ANGLE_PAD = 0.034;
 const BODY_EDGE_INSET = 0.008;
@@ -48,7 +55,7 @@ const SIDE_STICKER_MARGIN = 0.042;
 const SIDE_STICKER_HEIGHT = LAYER_HEIGHT - 0.085;
 const CUBE_TOTAL_HALF = LAYER_CENTER + LAYER_HEIGHT / 2 + BODY_BEVEL;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
-const DEFAULT_CAMERA_DIR = new THREE.Vector3(4.6, 4.8, 6.6).normalize();
+const DEFAULT_CAMERA_DIR = new THREE.Vector3(5.8, 5.0, 5.8).normalize();
 const SOLVED_STATE = decodeSq1State('001223445667899abbcddeff1');
 
 const COLORS = {
@@ -99,11 +106,13 @@ function pieceAngles(
   span: 1 | 2,
 ): { start: number; end: number } {
   if (layer === 'top') {
-    const start = BASE_ANGLE + startSlot * SLOT_ANGLE;
-    return { start, end: start + span * SLOT_ANGLE };
+    // Top slot indices advance opposite to shape angle, so a piece occupies
+    // the arc ending at the end of its first slot.
+    const end = TOP_SLOT0_START - startSlot * SLOT_ANGLE + SLOT_ANGLE;
+    return { start: end - span * SLOT_ANGLE, end };
   }
-  const end = BASE_ANGLE - startSlot * SLOT_ANGLE;
-  return { start: end - span * SLOT_ANGLE, end };
+  const start = BOTTOM_SLOT0_START + startSlot * SLOT_ANGLE;
+  return { start, end: start + span * SLOT_ANGLE };
 }
 
 function placementOfPiece(state: Sq1State, piece: number): Placement | null {
@@ -213,10 +222,10 @@ function roundedRectGeometry(width: number, height: number, radius: number): THR
 }
 
 function sideColor(normal: THREE.Vector3): string {
-  if (normal.x > 0.5) return COLORS.red;
-  if (normal.x < -0.5) return COLORS.orange;
-  if (normal.z > 0.5) return COLORS.green;
-  return COLORS.blue;
+  if (normal.x > 0.5) return COLORS.blue;
+  if (normal.x < -0.5) return COLORS.green;
+  if (normal.z > 0.5) return COLORS.orange;
+  return COLORS.red;
 }
 
 export class Square1View implements PuzzleView {
@@ -521,7 +530,7 @@ export class Square1View implements PuzzleView {
           INNER_RADIUS + STICKER_INNER_GAP,
         ),
         home.layer === 'top' ? this.topStickerMaterial : this.bottomStickerMaterial,
-        (home.layer === 'top' ? 1 : -1) * (LAYER_HEIGHT / 2 + CAP_LIFT),
+        (home.layer === 'top' ? -1 : 1) * (LAYER_HEIGHT / 2 + CAP_LIFT),
       ) as PieceGroup;
       group.userData = {
         piece,
@@ -624,7 +633,7 @@ export class Square1View implements PuzzleView {
       }
       group.position.set(
         0,
-        placed.layer === 'top' ? LAYER_CENTER : -LAYER_CENTER,
+        placed.layer === 'top' ? -LAYER_CENTER : LAYER_CENTER,
         0,
       );
     }
@@ -806,8 +815,8 @@ export class Square1View implements PuzzleView {
       if (anim.kind === 'slash' && anim.slashSpin) {
         anim.slashSpin.quaternion.setFromAxisAngle(SLASH_AXIS, Math.PI * eased);
       } else if (anim.kind === 'twist') {
-        if (anim.topSpin) anim.topSpin.rotation.y = anim.x * SLOT_ANGLE * eased;
-        if (anim.bottomSpin) anim.bottomSpin.rotation.y = -anim.y * SLOT_ANGLE * eased;
+        if (anim.topSpin) anim.topSpin.rotation.y = -anim.x * SLOT_ANGLE * eased;
+        if (anim.bottomSpin) anim.bottomSpin.rotation.y = anim.y * SLOT_ANGLE * eased;
       }
       finished = t >= 1;
     }
