@@ -26,11 +26,15 @@ const LAYER_CENTER = LAYER_HEIGHT + LAYER_GAP + 2 * BODY_BEVEL;
 // Shape coordinates are mapped to world space by (x, y) -> (x, 0, -y), so a
 // shape angle of -theta points at world azimuth +theta. Top slot indices advance
 // toward decreasing shape angles; bottom slot indices advance toward increasing
-// shape angles. This puts top slots 6..11 and bottom slots 0..5 in the
-// right-hand moving half, between world azimuths 225 and 45 degrees.
-const TOP_SLOT0_START = (-5 * Math.PI) / 12;
-const BOTTOM_SLOT0_START = -Math.PI / 4;
-const SLASH_AXIS_ANGLE = (5 * Math.PI) / 4;
+// shape angles. Slot 0 starts at -45 degrees (top) and -15 degrees (bottom), so
+// the 60-degree corner pieces sit on the cube corners and the 30-degree edge
+// pieces sit on the face midpoints in the solved state.
+const TOP_SLOT0_START = -Math.PI / 4;
+const BOTTOM_SLOT0_START = -Math.PI / 12;
+// The vertical slice plane runs through opposite side faces, tilted 15 degrees
+// from a face plane. Its horizontal normal is the horizontal axis the moving
+// half turns around during a slash; the moving half is centred on that axis.
+const SLASH_AXIS_ANGLE = (5 * Math.PI) / 12;
 const SLASH_AXIS = new THREE.Vector3(
   Math.cos(SLASH_AXIS_ANGLE),
   0,
@@ -39,11 +43,10 @@ const SLASH_AXIS = new THREE.Vector3(
 const INNER_RADIUS = 0.185;
 const BODY_ANGLE_PAD = 0.018;
 const MIDDLE_CUT_PAD = 0.012;
-// The middle layer is split by the vertical slice plane, which runs through
-// the front-right and back-left cube edges (world azimuths 45 and 225 degrees).
-// The fixed half owns the orange front face and the green left face; the
-// movable half owns the blue right face and the red back face.
-const MIDDLE_CUT_ANGLE = (3 * Math.PI) / 4;
+// The middle layer is split by the same vertical slice plane as the slash,
+// which cuts opposite side faces 15 degrees off their centres. The fixed half
+// owns the full orange front face; the movable half owns the full red back face.
+const MIDDLE_CUT_ANGLE = (11 * Math.PI) / 12;
 const MIDDLE_CUT_OPPOSITE = MIDDLE_CUT_ANGLE + Math.PI;
 const STICKER_ANGLE_PAD = 0.034;
 const BODY_EDGE_INSET = 0.008;
