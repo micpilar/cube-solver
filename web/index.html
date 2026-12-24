@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#070b14" />
     <meta
       name="description"
-      content="Fast multi-puzzle solver with Optimal, CFOP, Roux, ZZ, Petrus, BLD and Square-1 methods. Interactive 3D views, state input, live engine progress and playback."
+      content="Fast multi-puzzle solver with 2×2×2, 3×3×3, 4×4×4, arbitrary NxN big cubes, Square-1, Optimal, CFOP, Roux, ZZ, Petrus and BLD methods. Interactive 3D views, state input, live engine progress and playback."
     />
-    <title>Cube Solver — 3×3×3 &amp; Square-1 methods, 3D playback</title>
+    <title>Cube Solver — 2×2×2, 3×3×3, 4×4×4, NxN big cubes &amp; Square-1</title>
   </head>
   <body>
     <div id="app">
@@ -23,7 +23,7 @@
           </span>
           <span class="brand-text">
             <strong>Cube Solver</strong>
-            <small>3×3×3 · Square-1 · C++ core in WebAssembly</small>
+            <small>2×2–NxN big cubes · 3×3×3 · Square-1 · C++ in WebAssembly</small>
           </span>
         </a>
         <div class="topbar-right">
@@ -44,8 +44,16 @@
             <option value="3x3">3×3×3</option>
           </select>
           <div id="sizeField" class="size-field hidden">
-            <label class="option-label" for="cubeSizeInput">Size N</label>
-            <input id="cubeSizeInput" class="size-input" type="number" min="2" step="1" inputmode="numeric" value="5" aria-label="Cube size N" />
+            <label class="option-label" for="cubeSizeInput">Big cube size N</label>
+            <input id="cubeSizeInput" class="size-input" type="number" min="2" step="1" inputmode="numeric" value="5" aria-label="Big cube size N" />
+            <div id="bigCubePresets" class="size-presets" role="group" aria-label="Big cube size presets">
+              <button class="size-preset" type="button" data-cube-size="5" aria-pressed="false" title="5×5×5 big cube">5×5</button>
+              <button class="size-preset" type="button" data-cube-size="6" aria-pressed="false" title="6×6×6 big cube">6×6</button>
+              <button class="size-preset" type="button" data-cube-size="7" aria-pressed="false" title="7×7×7 big cube">7×7</button>
+              <button class="size-preset" type="button" data-cube-size="8" aria-pressed="false" title="8×8×8 big cube">8×8</button>
+              <button class="size-preset" type="button" data-cube-size="9" aria-pressed="false" title="9×9×9 big cube">9×9</button>
+              <button class="size-preset" type="button" data-cube-size="10" aria-pressed="false" title="10×10×10 big cube">10×10</button>
+            </div>
             <span id="sizeError" class="field-error size-error hidden" role="alert"></span>
           </div>
           <span id="puzzleStatusBadge" class="mode-badge">Implemented</span>

@@ -398,7 +398,7 @@ test('registry-driven puzzle selector lists implemented and planned puzzles', as
   const select = page.locator('#puzzleSelect');
   await expect(select).toHaveValue('3x3');
   await expect(select).toBeEnabled();
-  await expect(select.locator('option')).toHaveCount(10);
+  await expect(select.locator('option')).toHaveCount(16);
   await expect(select.locator('option[value="3x3"]')).toBeEnabled();
   await expect(select.locator('option[value="3x3"]')).toHaveText('3x3x3');
   await expect(select.locator('option[value="sq1"]')).toBeEnabled();
@@ -417,6 +417,16 @@ test('registry-driven puzzle selector lists implemented and planned puzzles', as
     await expect(opt, id).toBeEnabled();
     await expect(opt, id).toHaveText(name);
     await expect(opt, id).toHaveAttribute('data-status', 'implemented');
+  }
+
+  // Explicit big-cube entries make 5x5 through 10x10 selectable directly.
+  for (const size of [5, 6, 7, 8, 9, 10]) {
+    const opt = select.locator(`option[value="nxn:${size}"]`);
+    await expect(opt, `${size}x${size}x${size}`).toBeEnabled();
+    await expect(opt, `${size}x${size}x${size}`).toHaveText(`${size}×${size}×${size}`);
+    await expect(opt, `${size}x${size}x${size}`).toHaveAttribute('data-status', 'implemented');
+    await expect(opt, `${size}x${size}x${size}`).toHaveAttribute('data-base-puzzle', 'nxn');
+    await expect(opt, `${size}x${size}x${size}`).toHaveAttribute('data-cube-size', String(size));
   }
 
   const planned: [string, RegExp][] = [
@@ -935,6 +945,9 @@ test('NxN size controls, options, random scramble, state input and solve', async
   await expect(page.locator('#puzzleStatusBadge')).toHaveText('Implemented');
   await expect(page.locator('#puzzleMeta')).toContainText('6*N*N facelets in URFDLB order');
   await expect(page.locator('#sizeField')).toBeVisible();
+  await expect(page.locator('label[for="cubeSizeInput"]')).toHaveText('Big cube size N');
+  await expect(page.locator('#bigCubePresets [data-cube-size]')).toHaveCount(6);
+  await expect(page.locator('#bigCubePresets [data-cube-size="5"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#cubeSizeInput')).toHaveValue('5');
   await expect(page.locator('#stateInputHint')).toHaveText('150 characters · canonical state');
   await expect(page.locator('#faceletInput')).toHaveValue(solvedCubeStateForTest(5));
@@ -1065,4 +1078,57 @@ test('NxN size controls, options, random scramble, state input and solve', async
   await expect(page.locator('#cubeSizeInput')).toHaveValue('4');
   await expect(page.locator('#stateInputHint')).toHaveText('96 characters · canonical state');
   expect(await faceletLength(page)).toBe(96);
+});
+
+test('big cube selector entries and size presets work for 5x5 through 10x10+', async ({ page }) => {
+  await openApp(page);
+  const select = page.locator('#puzzleSelect');
+  await select.selectOption('nxn:7');
+  await expect(page.locator('#cubeHeading')).toHaveText('Interactive NxNxN');
+  await expect(select).toHaveValue('nxn:7');
+  await expect(page.locator('#cubeSizeInput')).toHaveValue('7');
+  await expect(page.locator('#stateInputHint')).toHaveText('294 characters · canonical state');
+  await expect(page.locator('#faceletInput')).toHaveValue(solvedCubeStateForTest(7));
+  await expect(page.locator('#bigCubePresets [data-cube-size="7"]')).toHaveAttribute('aria-pressed', 'true');
+
+  // A 7x7x7 big cube solves and verifies through the size-aware worker.
+  await page.locator('#scrambleInput').fill("R U Rw' 2R");
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.verified-badge')).toContainText('Verified solution');
+
+  // Quick preset buttons switch the big-cube size and reset to solved.
+  await page.locator('#bigCubePresets [data-cube-size="6"]').click();
+  await expect(page.locator('#cubeSizeInput')).toHaveValue('6');
+  await expect(select).toHaveValue('nxn:6');
+  await expect(page.locator('#stateInputHint')).toHaveText('216 characters · canonical state');
+  await expect.poll(() => faceletLength(page)).toBe(216);
+  await expect(page.locator('#bigCubePresets [data-cube-size="6"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#stateStatus')).toContainText('Solved cube');
+
+  // Direct 10x10x10 selector entry.
+  await select.selectOption('nxn:10');
+  await expect(page.locator('#cubeSizeInput')).toHaveValue('10');
+  await expect(page.locator('#stateInputHint')).toHaveText('600 characters · canonical state');
+  await expect.poll(() => faceletLength(page)).toBe(600);
+  await expect(page.locator('#faceletInput')).toHaveValue(solvedCubeStateForTest(10));
+
+  // Arbitrary custom sizes beyond the preset list still work.
+  await page.locator('#cubeSizeInput').fill('12');
+  await page.locator('#cubeSizeInput').press('Enter');
+  await expect(select).toHaveValue('nxn');
+  await expect(page.locator('#stateInputHint')).toHaveText('864 characters · canonical state');
+  await expect.poll(() => faceletLength(page)).toBe(864);
+  await expect(page.locator('#stateStatus')).toContainText('Solved cube');
+
+  // Switching away and back through a preset works.
+  await select.selectOption('3x3');
+  await expect(page.locator('#sizeField')).toBeHidden();
+  await select.selectOption('nxn:5');
+  await expect(page.locator('#cubeSizeInput')).toHaveValue('5');
+  await expect(page.locator('#stateInputHint')).toHaveText('150 characters · canonical state');
 });

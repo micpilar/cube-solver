@@ -194,6 +194,7 @@ interface PuzzleUiSnapshot {
 }
 
 const NXN_DEFAULT_SIZE = 5;
+const BIG_CUBE_SIZES = [5, 6, 7, 8, 9, 10];
 const MAX_WEB_CUBE_SIZE = 1000;
 
 let view: PuzzleView;
@@ -648,6 +649,29 @@ function onPlanReply(requestId: number, plan: PlanPreview): void {
 // ---------------------------------------------------------------------------
 // Puzzle selection and per-puzzle views
 
+function puzzleSelectValueForCurrent(): string {
+  if (currentPuzzleId === 'nxn') {
+    const select = byId<HTMLSelectElement>('puzzleSelect');
+    const preset = `nxn:${nxnSize}`;
+    if (Array.from(select.options).some((o) => o.value === preset)) return preset;
+  }
+  return currentPuzzleId;
+}
+
+function syncPuzzleSelectValue(): void {
+  const select = byId<HTMLSelectElement>('puzzleSelect');
+  if (!select.options.length) return;
+  const preferred = puzzleSelectValueForCurrent();
+  const values = Array.from(select.options).map((o) => o.value);
+  select.value = values.includes(preferred) ? preferred : currentPuzzleId;
+}
+
+function parsePuzzleSelectValue(value: string): { puzzleId: string; size?: number } {
+  const match = /^nxn:(\d+)$/.exec(value);
+  if (match) return { puzzleId: 'nxn', size: Number(match[1]) };
+  return { puzzleId: value };
+}
+
 function populatePuzzleSelect(): void {
   const select = byId<HTMLSelectElement>('puzzleSelect');
   select.innerHTML = '';
@@ -674,12 +698,26 @@ function populatePuzzleSelect(): void {
     opt.disabled = !p.implemented;
     opt.dataset.status = p.status;
     select.appendChild(opt);
+    if (p.id === 'nxn') {
+      opt.title = 'NxNxN — arbitrary big cube size (choose custom size below)';
+      for (const size of BIG_CUBE_SIZES) {
+        const preset = el('option');
+        preset.value = `nxn:${size}`;
+        preset.textContent = `${size}×${size}×${size}`;
+        preset.title = `${size}×${size}×${size} big cube · implemented`;
+        preset.disabled = false;
+        preset.dataset.status = p.status;
+        preset.dataset.basePuzzle = 'nxn';
+        preset.dataset.cubeSize = String(size);
+        select.appendChild(preset);
+      }
+    }
   }
   if (!puzzlesRegistry.puzzles.some((p) => p.id === currentPuzzleId && p.implemented)) {
     const first = puzzlesRegistry.puzzles.find((p) => p.implemented);
     if (first) currentPuzzleId = first.id;
   }
-  select.value = currentPuzzleId;
+  syncPuzzleSelectValue();
   select.disabled = false;
 }
 
@@ -782,9 +820,22 @@ function applyPuzzleChrome(): void {
     const sizeInput = byId<HTMLInputElement>('cubeSizeInput');
     if (document.activeElement !== sizeInput || isSolving) sizeInput.value = String(nxnSize);
     sizeInput.disabled = isSolving;
+    byId<HTMLSpanElement>('sizeError').classList.add('hidden');
   } else {
     byId<HTMLSpanElement>('sizeError').classList.add('hidden');
   }
+  syncCubeSizePresetButtons();
+  syncPuzzleSelectValue();
+}
+
+function syncCubeSizePresetButtons(): void {
+  document.querySelectorAll<HTMLButtonElement>('#bigCubePresets [data-cube-size]').forEach((btn) => {
+    const size = Number(btn.dataset.cubeSize);
+    const active = currentPuzzleId === 'nxn' && size === nxnSize;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.disabled = isSolving;
+  });
 }
 function saveCurrentPuzzleUi(): void {
   const pending = inputValidity.state === 'pending';
@@ -805,18 +856,33 @@ function saveCurrentPuzzleUi(): void {
 
 function onPuzzleSelectChange(): void {
   const select = byId<HTMLSelectElement>('puzzleSelect');
-  const next = select.value;
+  const choice = parsePuzzleSelectValue(select.value);
   if (isSolving) {
-    select.value = currentPuzzleId;
+    syncPuzzleSelectValue();
     return;
   }
-  if (next === currentPuzzleId) return;
+  const next = choice.puzzleId;
+  if (next === currentPuzzleId) {
+    if (next === 'nxn' && choice.size !== undefined && choice.size !== nxnSize) {
+      if (choice.size >= 2 && choice.size <= MAX_WEB_CUBE_SIZE) applyNxnSize(choice.size);
+      else syncPuzzleSelectValue();
+    } else {
+      syncPuzzleSelectValue();
+    }
+    return;
+  }
   const desc = puzzleDescriptor(next);
   if (!desc || !desc.implemented) {
-    select.value = currentPuzzleId;
+    syncPuzzleSelectValue();
     return;
   }
   switchPuzzle(next);
+  if (next === 'nxn' && choice.size !== undefined && choice.size !== nxnSize) {
+    if (choice.size >= 2 && choice.size <= MAX_WEB_CUBE_SIZE) applyNxnSize(choice.size);
+    else syncPuzzleSelectValue();
+  } else {
+    syncPuzzleSelectValue();
+  }
 }
 
 function createViewForPuzzle(puzzleId: string, container: HTMLElement): PuzzleView {
@@ -872,7 +938,7 @@ function switchPuzzle(puzzleId: string): void {
   byId<HTMLSpanElement>('faceletError').textContent = '';
   hideScrambleError();
   applyInputStateRow();
-  byId<HTMLSelectElement>('puzzleSelect').value = puzzleId;
+  syncPuzzleSelectValue();
   applyPuzzleChrome();
   renderMethodTabs();
   populateSingleStageSelect();
@@ -1327,6 +1393,35 @@ function setPaintMode(on: boolean): void {
   updateCubeModeBadge();
 }
 
+function applyNxnSize(size: number): void {
+  if (currentPuzzleId !== 'nxn' || isSolving) return;
+  const input = byId<HTMLInputElement>('cubeSizeInput');
+  const errEl = byId<HTMLSpanElement>('sizeError');
+  errEl.textContent = '';
+  errEl.classList.add('hidden');
+  input.removeAttribute('aria-invalid');
+  input.value = String(size);
+  if (size === nxnSize) {
+    syncPuzzleSelectValue();
+    syncCubeSizePresetButtons();
+    return;
+  }
+
+  nxnSize = size;
+  setPaintMode(false);
+  resetPlaybackToNone();
+  clearResultArea();
+  hideScrambleError();
+  byId<HTMLInputElement>('scrambleInput').value = '';
+  byId<HTMLSpanElement>('faceletError').textContent = '';
+  view.setSize?.(nxnSize);
+  view.setPaintColor(paintColor);
+  view.setPaintMode(false);
+  editCubeTo(solvedStateForPuzzle('nxn', nxnSize), solvedStatusText('nxn'), 'solved', '');
+  applyPuzzleChrome();
+  onConfigChanged();
+}
+
 function applyCubeSizeFromInput(): void {
   const input = byId<HTMLInputElement>('cubeSizeInput');
   const errEl = byId<HTMLSpanElement>('sizeError');
@@ -1350,25 +1445,7 @@ function applyCubeSizeFromInput(): void {
     input.setAttribute('aria-invalid', 'true');
     return;
   }
-  errEl.textContent = '';
-  errEl.classList.add('hidden');
-  input.removeAttribute('aria-invalid');
-  input.value = String(parsed);
-  if (parsed === nxnSize) return;
-
-  nxnSize = parsed;
-  setPaintMode(false);
-  resetPlaybackToNone();
-  clearResultArea();
-  hideScrambleError();
-  byId<HTMLInputElement>('scrambleInput').value = '';
-  byId<HTMLSpanElement>('faceletError').textContent = '';
-  view.setSize?.(nxnSize);
-  view.setPaintColor(paintColor);
-  view.setPaintMode(false);
-  editCubeTo(solvedStateForPuzzle('nxn', nxnSize), solvedStatusText('nxn'), 'solved', '');
-  applyPuzzleChrome();
-  onConfigChanged();
+  applyNxnSize(parsed);
 }
 
 function handleStickerPaint(index: number): void {
@@ -2056,6 +2133,12 @@ function attachEventListeners(): void {
       ev.preventDefault();
       applyCubeSizeFromInput();
     }
+  });
+  byId<HTMLDivElement>('bigCubePresets').addEventListener('click', (ev) => {
+    const target = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-cube-size]');
+    if (!target || isSolving || currentPuzzleId !== 'nxn') return;
+    const size = Number(target.dataset.cubeSize);
+    if (Number.isInteger(size) && size >= 2 && size <= MAX_WEB_CUBE_SIZE) applyNxnSize(size);
   });
 
   // Cube-family options (2x2, 4x4 and NxN)

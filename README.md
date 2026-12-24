@@ -56,9 +56,12 @@ cancelled.
   colour palette) and a 3D Square-1 (orbit, wedge pieces, twist/slash
   animations) both drive state preview and solution playback. Every puzzle has
   a `PuzzleView` implementation.
-- **NxN size control:** the web UI exposes an integer size field (2–1000 for
-  the browser 3D view) and accepts arbitrary NxN states; invalid sizes are
-  rejected without discarding the current view/state.
+- **Big cubes / NxN size control:** the puzzle selector lists explicit
+  `5×5×5` through `10×10×10` big-cube entries alongside `NxNxN` for custom
+  sizes, and the size row provides `5×5`–`10×10` quick presets plus an integer
+  size field (2–1000 for the browser 3D view). Invalid sizes are rejected
+  without discarding the current view/state, and big-cube states, scrambles,
+  random scrambles, solves and playback all use the selected N.
 - **Playback and controls:** apply a scramble, reset to the puzzle's solved
   state, generate a random scramble, and watch the solution play back move by
   move (without colour flashing) with play/pause, step, scrubbing, speed
@@ -100,7 +103,7 @@ Tests:
 cd web
 npm run test:wasm                   # Node smoke test over the WASM bridge (42 checks)
 npx playwright install chromium     # once, if not already installed
-npm run test:e2e                    # Playwright browser tests (19 specs)
+npm run test:e2e                    # Playwright browser tests (20 specs)
 ```
 
 The WASM build is emitted into `web/public/wasm/` (ignored by git) and is built
