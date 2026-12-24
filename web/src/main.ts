@@ -185,6 +185,7 @@ interface PuzzleUiSnapshot {
   method: string;
   inputState: string;
   scrambleText: string;
+  appliedScrambleText?: string;
   singleStage: string;
   stopAfter: string;
   inputRowInfo: InputRowInfo;
@@ -234,6 +235,7 @@ function defaultPuzzleSnapshot(puzzleId: string): PuzzleUiSnapshot {
       method: 'vandenbergh',
       inputState: SOLVED_SQ1_STATE,
       scrambleText: '',
+      appliedScrambleText: '',
       singleStage: '',
       stopAfter: '',
       inputRowInfo: { text: 'Solved Square-1 — ready as input', kind: 'solved', meta: '' },
@@ -249,6 +251,7 @@ function defaultPuzzleSnapshot(puzzleId: string): PuzzleUiSnapshot {
       method,
       inputState: solvedCubeState(size),
       scrambleText: '',
+      appliedScrambleText: '',
       singleStage: '',
       stopAfter: '',
       inputRowInfo: { text: 'Solved cube — ready as input', kind: 'solved', meta: '' },
@@ -261,6 +264,7 @@ function defaultPuzzleSnapshot(puzzleId: string): PuzzleUiSnapshot {
     method: 'cfop',
     inputState: SOLVED_FACELETS,
     scrambleText: '',
+    appliedScrambleText: '',
     singleStage: '',
     stopAfter: '',
     inputRowInfo: { text: 'Solved cube — ready as input', kind: 'solved', meta: '' },
@@ -280,6 +284,18 @@ let inputRowInfo: InputRowInfo = {
 let paintModeActive = false;
 let paintColor = 'U';
 let paintValidationSeq = 0;
+
+// Tracks the canonical scramble text that produced the current input state.
+// Used to auto-apply an edited scramble when the user presses Solve directly.
+let appliedScrambleText = '';
+// Async input mutations (scramble/state parsing, random scrambles) must finish
+// before a solve can start; otherwise Solve could race ahead and solve the old
+// state (typically producing a confusing zero-move solution).
+let inputEditEpoch = 0;
+let pendingInputOps = 0;
+let inputBusyLabel = '';
+let solveQueuedAfterInput = false;
+let playbackSpeedUserSet = false;
 
 let planPreview: PlanPreview | null = null;
 let planOk = false;
@@ -843,6 +859,7 @@ function saveCurrentPuzzleUi(): void {
     method: state.method,
     inputState,
     scrambleText: byId<HTMLInputElement>('scrambleInput').value,
+    appliedScrambleText,
     singleStage: state.singleStage,
     stopAfter: state.stopAfter,
     inputRowInfo: pending
@@ -902,6 +919,7 @@ function createViewForPuzzle(puzzleId: string, container: HTMLElement): PuzzleVi
 
 function switchPuzzle(puzzleId: string): void {
   if (isSolving || puzzleId === currentPuzzleId) return;
+  solveQueuedAfterInput = false;
   saveCurrentPuzzleUi();
   resetPlaybackToNone();
   clearResultArea();
@@ -928,10 +946,12 @@ function switchPuzzle(puzzleId: string): void {
   view.setPaintColor(paintColor);
   view.setPaintMode(false);
 
+  inputEditEpoch++;
   inputState = snapshot.inputState;
   currentState = inputState;
   inputRowInfo = { ...snapshot.inputRowInfo };
   inputValidity = snapshot.validity;
+  appliedScrambleText = snapshot.appliedScrambleText ?? '';
   view.setState(inputState);
   byId<HTMLTextAreaElement>('faceletInput').value = inputState;
   byId<HTMLInputElement>('scrambleInput').value = snapshot.scrambleText;
@@ -1216,21 +1236,53 @@ function syncStopSelect(): void {
   select.disabled = Boolean(state.singleStage);
 }
 
+function beginInputOp(label: string): number {
+  pendingInputOps++;
+  inputBusyLabel = label;
+  updateSolveButton();
+  return ++inputEditEpoch;
+}
+
+function flushQueuedSolve(): void {
+  if (!solveQueuedAfterInput) return;
+  if (isSolving || pendingInputOps > 0 || inputValidity.state === 'pending') return;
+  solveQueuedAfterInput = false;
+  if (inputValidity.state === 'valid' && engineReady && planOk) void requestSolve();
+}
+
+function endInputOp(): void {
+  pendingInputOps = Math.max(0, pendingInputOps - 1);
+  if (pendingInputOps === 0) inputBusyLabel = '';
+  updateSolveButton();
+  flushQueuedSolve();
+}
+
+function inputOpIsCurrent(opId: number, puzzleId: string, size: number): boolean {
+  return opId === inputEditEpoch && puzzleContextMatches(puzzleId, size);
+}
+
 function updateSolveButton(): void {
   const btn = byId<HTMLButtonElement>('solveBtn');
   const label = byId<HTMLSpanElement>('solveBtnLabel');
-  const canSolve = engineReady && planOk && inputValidity.state === 'valid' && !isSolving;
+  const busy = pendingInputOps > 0 || inputValidity.state === 'pending';
+  // Keep Solve clickable while an input operation is in flight so a click can
+  // queue a solve for immediately after the scramble/state finishes applying.
+  const canSolve =
+    engineReady && planOk && !isSolving && (busy || inputValidity.state === 'valid');
   btn.disabled = !canSolve;
+  btn.setAttribute('aria-busy', String(busy || isSolving));
+  btn.title = busy ? 'Solve will start after the current input operation finishes' : '';
   const failed = byId<HTMLSpanElement>('engineStatus').classList.contains('error');
   const desc = currentPuzzleDescriptor();
   const puzzleName = desc?.name ?? 'puzzle';
   if (failed) label.textContent = 'Engine unavailable';
   else if (isSolving) label.textContent = 'Solving…';
   else if (!engineReady) label.textContent = 'Loading engine…';
+  else if (pendingInputOps > 0) label.textContent = inputBusyLabel || 'Updating state…';
+  else if (inputValidity.state === 'pending') label.textContent = 'Validating state…';
   else if (inputValidity.state === 'invalid') {
     label.textContent = isThreeByThree() ? 'Invalid cube state' : 'Invalid puzzle state';
-  } else if (inputValidity.state === 'pending') label.textContent = 'Validating state…';
-  else if (!planOk) label.textContent = 'Fix configuration';
+  } else if (!planOk) label.textContent = 'Fix configuration';
   else label.textContent = isThreeByThree() ? 'Solve cube' : `Solve ${puzzleName}`;
 }
 
@@ -1266,8 +1318,11 @@ function editCubeTo(
   statusText: string,
   kind: InputRowKind,
   meta: string,
+  appliedScramble = '',
 ): void {
   if (isSolving) return;
+  inputEditEpoch++;
+  appliedScrambleText = appliedScramble;
   resetPlaybackToNone();
   clearResultArea();
   resetProgressIdle(isThreeByThree() ? 'Cube changed — solve again.' : 'Puzzle changed — solve again.');
@@ -1295,26 +1350,43 @@ function hideScrambleError(): void {
   err.classList.add('hidden');
 }
 
-async function applyScrambleFromInput(): Promise<void> {
-  if (isSolving) return;
+async function applyScrambleFromInput(): Promise<boolean> {
+  if (isSolving) return false;
   hideScrambleError();
   const puzzleAtStart = currentPuzzleId;
   const sizeAtStart = currentPuzzleSize(puzzleAtStart);
   const text = byId<HTMLInputElement>('scrambleInput').value.trim();
-  const res = await parseWithWorker('scramble', text, puzzleAtStart, sizeAtStart);
-  if (!puzzleContextMatches(puzzleAtStart, sizeAtStart)) return;
-  if (!res.ok || !res.state) {
-    showScrambleError(res.error ?? 'Could not parse the scramble.');
-    return;
+  const opId = beginInputOp(text ? 'Applying scramble…' : 'Resetting state…');
+  setStateRowVisual(text ? 'Applying scramble…' : 'Resetting to solved…', 'pending', '');
+  try {
+    const res = await parseWithWorker('scramble', text, puzzleAtStart, sizeAtStart);
+    if (!inputOpIsCurrent(opId, puzzleAtStart, sizeAtStart)) return false;
+    if (!res.ok || !res.state) {
+      solveQueuedAfterInput = false;
+      showScrambleError(res.error ?? 'Could not parse the scramble.');
+      applyInputStateRow();
+      return false;
+    }
+    setPaintMode(false);
+    const tokens = puzzleTokenCount(puzzleAtStart, text);
+    editCubeTo(
+      res.state,
+      text ? 'Scramble applied — valid state' : solvedStatusText(puzzleAtStart),
+      text ? 'scrambled' : 'solved',
+      text ? `${tokens}-move scramble` : '',
+      text,
+    );
+    return true;
+  } catch (err) {
+    if (inputOpIsCurrent(opId, puzzleAtStart, sizeAtStart)) {
+      solveQueuedAfterInput = false;
+      showScrambleError(err instanceof Error ? err.message : 'Could not parse the scramble.');
+      applyInputStateRow();
+    }
+    return false;
+  } finally {
+    endInputOp();
   }
-  setPaintMode(false);
-  const tokens = puzzleTokenCount(puzzleAtStart, text);
-  editCubeTo(
-    res.state,
-    text ? 'Scramble applied — valid state' : solvedStatusText(puzzleAtStart),
-    text ? 'scrambled' : 'solved',
-    text ? `${tokens}-move scramble` : '',
-  );
 }
 
 async function applyRandomScramble(): Promise<void> {
@@ -1323,11 +1395,15 @@ async function applyRandomScramble(): Promise<void> {
   const sizeAtStart = currentPuzzleSize(puzzleAtStart);
   const btn = byId<HTMLButtonElement>('randomScrambleBtn');
   btn.disabled = true;
+  const opId = beginInputOp('Generating scramble…');
+  setStateRowVisual('Generating random scramble…', 'pending', '');
   try {
     const res = await randomScrambleWithWorker(puzzleAtStart, sizeAtStart);
-    if (!puzzleContextMatches(puzzleAtStart, sizeAtStart)) return;
+    if (!inputOpIsCurrent(opId, puzzleAtStart, sizeAtStart)) return;
     if (!res.ok || !res.scramble || !res.state) {
+      solveQueuedAfterInput = false;
       showScrambleError(res.error ?? 'Could not generate a random scramble.');
+      applyInputStateRow();
       return;
     }
     hideScrambleError();
@@ -1339,18 +1415,23 @@ async function applyRandomScramble(): Promise<void> {
       'Random scramble applied — valid state',
       'scrambled',
       `${count}-move scramble`,
+      res.scramble.trim(),
     );
   } catch (err) {
-    if (puzzleContextMatches(puzzleAtStart, sizeAtStart)) {
+    if (inputOpIsCurrent(opId, puzzleAtStart, sizeAtStart)) {
+      solveQueuedAfterInput = false;
       showScrambleError(err instanceof Error ? err.message : 'Could not generate a random scramble.');
+      applyInputStateRow();
     }
   } finally {
     btn.disabled = false;
+    endInputOp();
   }
 }
 
 function resetToSolved(): void {
   if (isSolving) return;
+  solveQueuedAfterInput = false;
   setPaintMode(false);
   byId<HTMLInputElement>('scrambleInput').value = '';
   hideScrambleError();
@@ -1365,20 +1446,34 @@ async function applyFaceletsFromInput(): Promise<void> {
   const puzzleAtStart = currentPuzzleId;
   const sizeAtStart = currentPuzzleSize(puzzleAtStart);
   const text = byId<HTMLTextAreaElement>('faceletInput').value;
-  const res = await parseWithWorker('facelets', text, puzzleAtStart, sizeAtStart);
-  if (!puzzleContextMatches(puzzleAtStart, sizeAtStart)) return;
-  if (!res.ok || !res.state) {
-    errEl.textContent =
-      res.error ?? (puzzleAtStart === 'sq1' ? 'Invalid Square-1 state.' : 'Invalid facelet string.');
-    return;
-  }
-  setPaintMode(false);
-  byId<HTMLInputElement>('scrambleInput').value = '';
-  hideScrambleError();
-  if (puzzleAtStart === 'sq1') {
-    editCubeTo(res.state, 'Custom Square-1 state — valid', 'custom', 'canonical state');
-  } else {
-    editCubeTo(res.state, 'Custom facelet state — valid', 'custom', 'facelets');
+  const opId = beginInputOp('Validating state…');
+  setStateRowVisual('Validating state…', 'pending', '');
+  try {
+    const res = await parseWithWorker('facelets', text, puzzleAtStart, sizeAtStart);
+    if (!inputOpIsCurrent(opId, puzzleAtStart, sizeAtStart)) return;
+    if (!res.ok || !res.state) {
+      solveQueuedAfterInput = false;
+      errEl.textContent =
+        res.error ?? (puzzleAtStart === 'sq1' ? 'Invalid Square-1 state.' : 'Invalid facelet string.');
+      applyInputStateRow();
+      return;
+    }
+    setPaintMode(false);
+    byId<HTMLInputElement>('scrambleInput').value = '';
+    hideScrambleError();
+    if (puzzleAtStart === 'sq1') {
+      editCubeTo(res.state, 'Custom Square-1 state — valid', 'custom', 'canonical state');
+    } else {
+      editCubeTo(res.state, 'Custom facelet state — valid', 'custom', 'facelets');
+    }
+  } catch (err) {
+    if (inputOpIsCurrent(opId, puzzleAtStart, sizeAtStart)) {
+      solveQueuedAfterInput = false;
+      errEl.textContent = err instanceof Error ? err.message : 'Invalid state.';
+      applyInputStateRow();
+    }
+  } finally {
+    endInputOp();
   }
 }
 
@@ -1395,6 +1490,7 @@ function setPaintMode(on: boolean): void {
 
 function applyNxnSize(size: number): void {
   if (currentPuzzleId !== 'nxn' || isSolving) return;
+  solveQueuedAfterInput = false;
   const input = byId<HTMLInputElement>('cubeSizeInput');
   const errEl = byId<HTMLSpanElement>('sizeError');
   errEl.textContent = '';
@@ -1451,6 +1547,7 @@ function applyCubeSizeFromInput(): void {
 function handleStickerPaint(index: number): void {
   if (!isCube3DPuzzle() || currentPuzzleId === 'sq1') return;
   if (isSolving || playbackPlaying) return;
+  solveQueuedAfterInput = false;
   const size = currentPuzzleSize();
   const faceletCount = cubeFaceletCount(currentPuzzleId, size);
   if (index < 0 || index >= faceletCount) return;
@@ -1460,6 +1557,10 @@ function handleStickerPaint(index: number): void {
   const newFacelets = setFaceletColor(base, index, paintColor);
   if (newFacelets === base) return;
 
+  inputEditEpoch++;
+  appliedScrambleText = '';
+  byId<HTMLInputElement>('scrambleInput').value = '';
+  hideScrambleError();
   resetPlaybackToNone();
   clearResultArea();
   resetProgressIdle(isThreeByThree() ? 'Cube changed — solve again.' : 'Puzzle changed — solve again.');
@@ -1489,9 +1590,11 @@ function handleStickerPaint(index: number): void {
       }
       applyInputStateRow();
       updateSolveButton();
+      flushQueuedSolve();
     })
     .catch(() => {
       if (seq !== paintValidationSeq) return;
+      solveQueuedAfterInput = false;
       inputValidity = { state: 'invalid', error: 'validation failed' };
       inputRowInfo = { text: 'Invalid cube state: validation failed', kind: 'invalid', meta: 'painted' };
       applyInputStateRow();
@@ -1726,6 +1829,21 @@ function finishProgressFailure(cancelled: boolean, message: string): void {
 // ---------------------------------------------------------------------------
 // Playback
 
+function ensureCubeViewVisible(): void {
+  const viewport = byId<HTMLDivElement>('cubeViewport');
+  const rect = viewport.getBoundingClientRect();
+  const margin = 12;
+  if (rect.top >= margin && rect.bottom <= window.innerHeight - margin) return;
+  viewport.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function ensureResultsVisible(): void {
+  const results = byId<HTMLDivElement>('resultsSection');
+  const rect = results.getBoundingClientRect();
+  if (rect.top >= 0 && rect.top <= window.innerHeight - 140) return;
+  results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 function cubeStateAt(index: number): string {
   let s = solveInputState;
   const target = Math.max(0, Math.min(playbackMoves.length, Math.round(index)));
@@ -1833,6 +1951,11 @@ function setupPlayback(result: SolveResult, ranges: { start: number; end: number
     tokens = [];
   }
   playbackMoves = tokens;
+  if (!playbackSpeedUserSet) {
+    const speedSel = byId<HTMLSelectElement>('playbackSpeed');
+    const auto = tokens.length > 1000 ? '16' : tokens.length > 300 ? '8' : tokens.length > 120 ? '4' : '2';
+    if (Array.from(speedSel.options).some((o) => o.value === auto)) speedSel.value = auto;
+  }
   const stages = result.stages ?? [];
   playbackStageRanges = ranges.map((r, i) => ({
     index: i + 1,
@@ -1868,7 +1991,7 @@ function jumpPlaybackTo(index: number): void {
 
 function moveDurationMs(): number {
   const speed = Number(byId<HTMLSelectElement>('playbackSpeed').value) || 1;
-  return Math.max(24, 210 / speed);
+  return Math.max(8, 210 / speed);
 }
 
 async function playRange(start: number, end: number): Promise<void> {
@@ -1880,6 +2003,7 @@ async function playRange(start: number, end: number): Promise<void> {
 
   playbackRunToken++;
   const token = playbackRunToken;
+  ensureCubeViewVisible();
   if (view.isAnimating()) view.cancelAnimation();
   currentState = cubeStateAt(from);
   view.setState(currentState);
@@ -1993,8 +2117,35 @@ function beginProgressUi(): void {
   renderStageRail({ stages: solvePlanStages.length > 0 ? solvePlanStages : undefined, activeIndex: 1 });
 }
 
+async function requestSolve(): Promise<void> {
+  if (isSolving || !engineReady || !planOk) return;
+  if (pendingInputOps > 0 || inputValidity.state === 'pending') {
+    solveQueuedAfterInput = true;
+    return;
+  }
+  if (inputValidity.state !== 'valid') return;
+  const puzzleAtStart = currentPuzzleId;
+  const sizeAtStart = currentPuzzleSize(puzzleAtStart);
+  const typedScramble = byId<HTMLInputElement>('scrambleInput').value.trim();
+  if (typedScramble && typedScramble !== appliedScrambleText) {
+    const applied = await applyScrambleFromInput();
+    if (!applied || !puzzleContextMatches(puzzleAtStart, sizeAtStart)) return;
+    if (isSolving || pendingInputOps > 0 || inputValidity.state !== 'valid') return;
+  }
+  startSolve();
+}
+
 function startSolve(): void {
-  if (isSolving || !engineReady || !planOk || inputValidity.state !== 'valid') return;
+  if (
+    isSolving ||
+    !engineReady ||
+    !planOk ||
+    inputValidity.state !== 'valid' ||
+    pendingInputOps > 0
+  ) {
+    return;
+  }
+  solveQueuedAfterInput = false;
   resetPlaybackToNone();
   clearResultArea();
   byId<HTMLDivElement>('resultEmpty').classList.add('hidden');
@@ -2091,6 +2242,7 @@ function onSolveResult(result: SolveResult): void {
   finishProgressDone(result);
   setupPlayback(result, ranges);
   updateCubeModeBadge();
+  ensureResultsVisible();
 }
 
 // ---------------------------------------------------------------------------
@@ -2296,8 +2448,13 @@ function attachEventListeners(): void {
   });
 
   // Solve / cancel
-  byId<HTMLButtonElement>('solveBtn').addEventListener('click', () => startSolve());
+  byId<HTMLButtonElement>('solveBtn').addEventListener('click', () => {
+    void requestSolve();
+  });
   byId<HTMLButtonElement>('cancelBtn').addEventListener('click', () => cancelSolve());
+  byId<HTMLSelectElement>('playbackSpeed').addEventListener('change', () => {
+    playbackSpeedUserSet = true;
+  });
 
   // Playback
   byId<HTMLButtonElement>('playPauseBtn').addEventListener('click', () => togglePlayback());
@@ -2313,7 +2470,7 @@ function attachEventListeners(): void {
       const solveBtn = byId<HTMLButtonElement>('solveBtn');
       if (!solveBtn.disabled) {
         ev.preventDefault();
-        startSolve();
+        void requestSolve();
       }
       return;
     }

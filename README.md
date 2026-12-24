@@ -61,11 +61,17 @@ cancelled.
   sizes, and the size row provides `5×5`–`10×10` quick presets plus an integer
   size field (2–1000 for the browser 3D view). Invalid sizes are rejected
   without discarding the current view/state, and big-cube states, scrambles,
-  random scrambles, solves and playback all use the selected N.
+  random scrambles, solves and playback all use the selected N. Applying a
+  scramble or random scramble and pressing Solve immediately is race-safe:
+  Solve waits for the in-flight input operation, and pressing Solve with an
+  unapplied scramble in the field applies it first before solving.
 - **Playback and controls:** apply a scramble, reset to the puzzle's solved
   state, generate a random scramble, and watch the solution play back move by
   move (without colour flashing) with play/pause, step, scrubbing, speed
-  control, and per-stage "Play" buttons.
+  control up to 32× (auto-scaled for long big-cube solutions), and per-stage
+  "Play" buttons. When a solve finishes, the result moves scroll into view;
+  pressing "Play solution"/stage Play scrolls the 3D view back on screen so
+  big-cube replays are visible.
 - **Secondary text input:** WCA scramble notation or canonical state input
   (3×3: 54-character facelets, 2×2: 24, NxN: 6·N² facelets in URFDLB order,
   colour aliases W/Y/G/O accepted; Square-1: 25-character canonical slot
@@ -103,7 +109,7 @@ Tests:
 cd web
 npm run test:wasm                   # Node smoke test over the WASM bridge (42 checks)
 npx playwright install chromium     # once, if not already installed
-npm run test:e2e                    # Playwright browser tests (20 specs)
+npm run test:e2e                    # Playwright browser tests (21 specs)
 ```
 
 The WASM build is emitted into `web/public/wasm/` (ignored by git) and is built

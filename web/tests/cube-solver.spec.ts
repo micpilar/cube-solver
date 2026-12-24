@@ -1132,3 +1132,76 @@ test('big cube selector entries and size presets work for 5x5 through 10x10+', a
   await expect(page.locator('#cubeSizeInput')).toHaveValue('5');
   await expect(page.locator('#stateInputHint')).toHaveText('150 characters · canonical state');
 });
+
+test('big cube scramble/solve races, unapplied scrambles and replay visibility', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#puzzleSelect').selectOption('nxn:5');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+
+  // Random scramble + immediate Solve must wait for the scramble and then solve it,
+  // instead of solving the previous solved input and reporting zero moves.
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('#randomScrambleBtn')?.click();
+    document.querySelector<HTMLButtonElement>('#solveBtn')?.click();
+  });
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('#stateStatus')).toContainText('Random scramble applied');
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.solution-block .solution-text')).not.toContainText('No moves needed');
+  await expect(page.locator('#playbackBar')).toBeVisible();
+  expect(Number(await page.locator('#playbackScrubber').getAttribute('max'))).toBeGreaterThan(0);
+
+  // The completed result (move list + play controls) scrolls into view.
+  await expect
+    .poll(async () =>
+      page.locator('#resultsSection').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top < window.innerHeight && r.bottom > 0;
+      }),
+    )
+    .toBe(true);
+
+  // Playing from the result scrolls the 3D cube back into view and advances moves.
+  await page.locator('.solution-block .solution-actions .btn').first().click();
+  await expect
+    .poll(async () =>
+      page.locator('#cubeViewport').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top < window.innerHeight && r.bottom > 0;
+      }),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () => {
+      const text = (await page.locator('#playbackCounter').textContent()) ?? '0 / 0';
+      return Number(text.split('/')[0].trim());
+    })
+    .toBeGreaterThan(0);
+  await page.locator('#playPauseBtn').click();
+
+  // Typing a scramble and pressing Solve directly applies the scramble first.
+  await page.locator('#puzzleSelect').selectOption('nxn:6');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+  await page.locator('#scrambleInput').fill("R U Rw' 2R");
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.solution-block .solution-text')).not.toContainText('No moves needed');
+  await expect(page.locator('#playbackBar')).toBeVisible();
+
+  // Apply followed immediately by Solve chains cleanly too.
+  await page.locator('#puzzleSelect').selectOption('nxn:5');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+  await page.locator('#scrambleInput').fill("R U Rw' 2R");
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('#applyScrambleBtn')?.click();
+    document.querySelector<HTMLButtonElement>('#solveBtn')?.click();
+  });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.solution-block .solution-text')).not.toContainText('No moves needed');
+  expect(Number(await page.locator('#playbackScrubber').getAttribute('max'))).toBeGreaterThan(0);
+});

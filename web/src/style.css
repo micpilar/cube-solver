@@ -2305,6 +2305,10 @@ body.solving .secondary-options {
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
 }
 
+#resultsSection {
+  scroll-margin-top: 14px;
+}
+
 @media (max-width: 720px) {
   .size-input {
     width: 72px;
