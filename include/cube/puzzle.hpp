@@ -80,6 +80,7 @@ struct PuzzleRunConfig {
     std::string method; // empty = puzzle default
     std::string stopAfter;
     std::string singleStage;
+    uint64_t size = 0; // explicit NxN size (0 = derive from puzzle alias/descriptor)
     uint64_t timeLimitMs = 0;
     uint64_t nodeLimit = 0;
     std::map<std::string, std::string> options; // extra puzzle-specific options
@@ -144,24 +145,35 @@ public:
     std::function<void(const Progress&)> onProgress;
 };
 
-// Builds a validated/resolved plan without starting a solve.
+// Builds a validated/resolved plan without starting a solve. The string form
+// resolves `puzzleId` with `config.size` (aliases such as 5x5 carry a size).
 bool buildPuzzlePlan(const std::string& puzzleId, const PuzzleRunConfig& config,
+                     PuzzlePlanInfo& out, std::string* err = nullptr);
+bool buildPuzzlePlan(const PuzzleResolution& resolution, const PuzzleRunConfig& config,
                      PuzzlePlanInfo& out, std::string* err = nullptr);
 
 std::unique_ptr<PuzzleSession> createCube3Session();
 std::unique_ptr<PuzzleSession> createSq1Session();
 std::unique_ptr<PuzzleSession> createPuzzleSession(const std::string& puzzleId,
                                                    std::string* err = nullptr);
+std::unique_ptr<PuzzleSession> createPuzzleSession(const PuzzleResolution& resolution,
+                                                   std::string* err = nullptr);
 
 // Parses and validates a puzzle state string / scramble into the puzzle's
 // canonical state string. Square-1 accepts either a scramble or a canonical
-// 25-character state; 3x3 accepts a scramble or a 54-character facelet string.
+// 25-character state; 3x3 accepts a scramble or a 54-character facelet string;
+// cube-family puzzles accept a scramble, canonical state or (2x2) either.
 bool parsePuzzleInput(const std::string& puzzleId, std::string_view text, bool allowEmpty,
+                      std::string& canonicalState, std::string* err = nullptr,
+                      bool* wasCanonicalState = nullptr);
+bool parsePuzzleInput(const PuzzleResolution& resolution, std::string_view text, bool allowEmpty,
                       std::string& canonicalState, std::string* err = nullptr,
                       bool* wasCanonicalState = nullptr);
 
 // Generates a random scramble in the puzzle's notation.
 bool randomPuzzleScramble(const std::string& puzzleId, int length, std::string& out,
+                          std::string* err = nullptr);
+bool randomPuzzleScramble(const PuzzleResolution& resolution, int length, std::string& out,
                           std::string* err = nullptr);
 
 // Gives each call a fresh seed for randomScramble helpers.
@@ -172,6 +184,9 @@ uint64_t nextRandomSeed();
 std::string puzzlePlanToJson(const PuzzlePlanInfo& plan);
 std::string puzzleResultToJson(const PuzzleSolveResult& result, const PuzzlePlanInfo& plan,
                                const PuzzleRunConfig& config, const std::string& puzzleId,
+                               const std::string* errorOverride = nullptr, int exitCode = 0);
+std::string puzzleResultToJson(const PuzzleSolveResult& result, const PuzzlePlanInfo& plan,
+                               const PuzzleRunConfig& config, const PuzzleResolution& resolution,
                                const std::string* errorOverride = nullptr, int exitCode = 0);
 
 } // namespace cube

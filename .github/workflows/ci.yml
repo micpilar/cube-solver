@@ -27,6 +27,9 @@ jobs:
       - name: Randomized soak (2000 states)
         run: ./build/soak_tests --states 2000
 
+      - name: Cube-family soak (10,000 deterministic states per method)
+        run: ./build/cube_soak_tests --states 10000
+
   web:
     name: WASM build, smoke and browser tests
     runs-on: ubuntu-latest

@@ -26,3 +26,6 @@ jobs:
 
       - name: 3x3 randomized soak (5,000 states)
         run: ./build/soak_tests --states 5000
+
+      - name: Cube-family long soak (200,000 deterministic states per method)
+        run: ./build/cube_soak_tests --states 200000

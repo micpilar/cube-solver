@@ -43,6 +43,11 @@
           <select id="puzzleSelect" class="puzzle-select" aria-label="Puzzle">
             <option value="3x3">3×3×3</option>
           </select>
+          <div id="sizeField" class="size-field hidden">
+            <label class="option-label" for="cubeSizeInput">Size N</label>
+            <input id="cubeSizeInput" class="size-input" type="number" min="2" step="1" inputmode="numeric" value="5" aria-label="Cube size N" />
+            <span id="sizeError" class="field-error size-error hidden" role="alert"></span>
+          </div>
           <span id="puzzleStatusBadge" class="mode-badge">Implemented</span>
         </div>
         <div class="puzzle-bar-meta">
@@ -296,6 +301,50 @@
                   <button type="button" class="mini-chip" data-chain="zbls, zbll">ZBLS → ZBLL</button>
                 </div>
                 <p class="field-help">Tokens: eoll, ocll, oll, cpll, epll, pll, coll, ollcp, zbls, zbll, wv, vhls. Any last-slot token (zbls/wv/vhls) must come first; the chain must end with pll, epll or zbll.</p>
+              </div>
+            </div>
+
+            <div id="cubeOptionsArea" class="options-area" hidden>
+              <div class="option-field" id="optCubeParity">
+                <label class="switch-row" for="cubeParityToggle">
+                  <span>
+                    <span class="switch-title">Parity handling</span>
+                    <span class="switch-hint">Allow odd wing-orbit parity fixes on 4×4×4 and larger cubes</span>
+                  </span>
+                  <input id="cubeParityToggle" type="checkbox" class="switch-input" checked />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="option-field" id="optCubeMetric">
+                <span class="option-label">Move metric</span>
+                <div class="segmented compact" id="cubeMetricGroup" role="group" aria-label="Cube move metric">
+                  <button type="button" class="seg-btn active" data-cube-metric="HTM" aria-pressed="true">
+                    <strong>HTM</strong>
+                    <small>Half turns = 1</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-cube-metric="QTM" aria-pressed="false">
+                    <strong>QTM</strong>
+                    <small>Quarter turns only</small>
+                  </button>
+                </div>
+              </div>
+              <div class="option-field" id="optCubeOptimalMode">
+                <span class="option-label">Solver mode</span>
+                <div class="segmented" id="cubeOptimalModeGroup" role="group" aria-label="Cube-family solver mode">
+                  <button type="button" class="seg-btn active" data-cube-optimal-mode="fast" aria-pressed="true">
+                    <strong>Fast</strong>
+                    <small>First solution / reduced solve</small>
+                  </button>
+                  <button type="button" class="seg-btn" data-cube-optimal-mode="optimal" aria-pressed="false">
+                    <strong>Proven optimal</strong>
+                    <small>Exhaustive shortest proof</small>
+                  </button>
+                </div>
+              </div>
+              <div class="option-field" id="optCubeLlPlan">
+                <label class="option-label" for="cubeLlPlanInput">Last-layer plan</label>
+                <input id="cubeLlPlanInput" type="text" spellcheck="false" autocomplete="off" placeholder="oll_pll" value="oll_pll" />
+                <p class="field-help">Accepted for 2×2×2 Ortega / layer-by-layer registry compatibility.</p>
               </div>
             </div>
 

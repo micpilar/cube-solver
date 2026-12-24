@@ -6,6 +6,10 @@ const SQ1_SOLVED = '001223445667899abbcddeff1';
 const SQ1_SCRAMBLE = '(-2,-1)/(3,0)/(-4,-3)/';
 const SQ1_SCRAMBLED_STATE = '22566799adde00bbc1ff83440';
 
+function solvedCubeStateForTest(n: number): string {
+  return ['U', 'R', 'F', 'D', 'L', 'B'].map((face) => face.repeat(n * n)).join('');
+}
+
 async function openApp(page: Page): Promise<void> {
   await page.goto('./');
   await expect(page.locator('#engineStatusText')).toContainText('Engine ready', { timeout: 30_000 });
@@ -403,10 +407,19 @@ test('registry-driven puzzle selector lists implemented and planned puzzles', as
   await expect(page.locator('#puzzleMeta')).toContainText('54 facelets in URFDLB order');
   await expect(page.locator('#puzzlePlanned')).toBeHidden();
 
+  const implemented: [string, string][] = [
+    ['2x2', '2x2x2'],
+    ['4x4', '4x4x4'],
+    ['nxn', 'NxNxN'],
+  ];
+  for (const [id, name] of implemented) {
+    const opt = select.locator(`option[value="${id}"]`);
+    await expect(opt, id).toBeEnabled();
+    await expect(opt, id).toHaveText(name);
+    await expect(opt, id).toHaveAttribute('data-status', 'implemented');
+  }
+
   const planned: [string, RegExp][] = [
-    ['2x2', /2x2x2 — Planned · Optimal, Ortega, Layer-by-layer/],
-    ['4x4', /4x4x4 — Planned · Reduction, Yau \(beta\)/],
-    ['nxn', /NxNxN — Planned · Reduction, Yau \(beta\), Beginner reduction/],
     ['skewb', /Skewb — Planned · Optimal, Sarah's Advanced \(beta\), Layer-by-layer/],
     ['clock', /Rubik's Clock — Planned · Standard\/Flip, 7-Simul No-Flip \(beta\)/],
     ['megaminx', /Megaminx — Planned · Beginner layer-by-layer, Westlund S2L \+ 4LLL \(beta\)/],
@@ -654,4 +667,402 @@ test('switching puzzles preserves per-puzzle input, scramble and method snapshot
     'Orient Both Layers (OBL)',
     'Permute Both Layers (PBL)',
   ]);
+});
+
+
+async function faceletLength(page: Page): Promise<number> {
+  return (await page.locator('#faceletInput').inputValue()).length;
+}
+
+test('2x2 selector, options and verified solves', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#puzzleSelect').selectOption('2x2');
+  await expect(page.locator('#cubeHeading')).toHaveText('Interactive 2x2x2');
+  await expect(page.locator('#puzzleStatusBadge')).toHaveText('Implemented');
+  await expect(page.locator('#puzzleMeta')).toContainText('24 facelets in URFDLB order');
+  await expect(page.locator('#stateInputLabel')).toHaveText('Facelet / state input');
+  await expect(page.locator('#stateInputHint')).toHaveText('24 characters · canonical state');
+  await expect(page.locator('#faceletInput')).toHaveValue(solvedCubeStateForTest(2));
+  await expect(page.locator('#stateStatus')).toContainText('Solved cube');
+  await expect(page.locator('#sizeField')).toBeHidden();
+  await expect(page.locator('#solveBtnLabel')).toHaveText('Solve 2x2x2');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+  await expect(page.locator('#paintToggleBtn')).toBeVisible();
+  await page.locator('#paintToggleBtn').click();
+  await expect(page.locator('#paintPalette')).toBeVisible();
+  await page.locator('#paintToggleBtn').click();
+  await expect(page.locator('#paintPalette')).toBeHidden();
+
+  await expect(page.locator('.method-tab')).toHaveCount(3);
+  await expect(page.locator('.method-tab[data-method="optimal"]')).toHaveClass(/active/);
+  await expect(page.locator('.method-tab[data-method="optimal"] .beta-badge')).toHaveCount(0);
+  await expect(page.locator('.method-tab[data-method="ortega"] .beta-badge')).toHaveCount(0);
+  await expect(page.locator('.method-tab[data-method="lbl"] .beta-badge')).toHaveCount(0);
+  await expect(page.locator('.method-tab[data-method="ortega"]')).toHaveAttribute('data-beta', 'false');
+  await expect(page.locator('.method-tab[data-method="lbl"]')).toHaveAttribute('data-beta', 'false');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText(['Optimal']);
+  await expect(page.locator('#planMeta')).toHaveText('1 stage');
+
+  await expect(page.locator('#optCubeParity')).toBeHidden();
+  await expect(page.locator('#optCubeMetric')).toBeVisible();
+  await expect(page.locator('#optCubeOptimalMode')).toBeVisible();
+  await expect(page.locator('#optCubeLlPlan')).toBeHidden();
+  await expect(page.locator('#cubeOptionsArea')).toBeVisible();
+  await expect(page.locator('#optionsArea')).toBeHidden();
+
+  await page.locator('#cubeMetricGroup [data-cube-metric="QTM"]').click();
+  await expect(page.locator('#cubeMetricGroup [data-cube-metric="QTM"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#cubeMetricGroup [data-cube-metric="HTM"]')).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#cubeMetricGroup [data-cube-metric="HTM"]').click();
+
+  await page.locator('#scrambleInput').fill("R U R' F2");
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#scrambleError')).toBeHidden();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await expect(page.locator('#stateMeta')).toHaveText('4-move scramble');
+  expect(await faceletLength(page)).toBe(24);
+  expect(await page.locator('#faceletInput').inputValue()).not.toBe(solvedCubeStateForTest(2));
+
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.verified-badge')).toContainText('Verified solution');
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.result-summary .beta-badge')).toHaveCount(0);
+  await expect(page.locator('#resultMeta')).toContainText('moves · verified');
+  await expect(page.locator('#resultMeta')).not.toContainText('HTM');
+  await expect(page.locator('.stage-card')).toHaveCount(1);
+  await expect(page.locator('.stage-card .stage-name')).toHaveText(['Optimal']);
+  const total = Number((await page.locator('#playbackCounter').innerText()).split('/')[1].trim());
+  expect(total).toBeGreaterThan(0);
+  await page.locator('#playbackScrubber').evaluate((el: HTMLInputElement, max: string) => {
+    el.value = max;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, String(total));
+  await expect(page.locator('#playbackStage')).toHaveText('Puzzle solved');
+
+  await page.locator('#resetCubeBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Solved cube');
+  await expect(page.locator('#faceletInput')).toHaveValue(solvedCubeStateForTest(2));
+  await expect(page.locator('#resultContent')).toBeHidden();
+  await expect(page.locator('#playbackBar')).toBeHidden();
+
+  await page.locator('.method-tab[data-method="ortega"]').click();
+  await expect(page.locator('.method-tab[data-method="ortega"]')).toHaveClass(/active/);
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText(['First face', 'OLL', 'PBL']);
+  await expect(page.locator('#planMeta')).toHaveText('3 stages');
+  await expect(page.locator('#optCubeParity')).toBeHidden();
+  await expect(page.locator('#optCubeMetric')).toBeHidden();
+  await expect(page.locator('#optCubeOptimalMode')).toBeHidden();
+  await expect(page.locator('#optCubeLlPlan')).toBeVisible();
+  await expect(page.locator('#cubeOptionsArea')).toBeVisible();
+  await expect(page.locator('#singleStageSelect option')).toHaveText([
+    'None — run the method plan',
+    'First face',
+    'OLL',
+    'PBL',
+  ]);
+
+  await page.locator('#scrambleInput').fill("R U R' F2");
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.result-summary .beta-badge')).toHaveCount(0);
+  await expect(page.locator('.stage-card .stage-name')).toHaveText(['First face', 'OLL', 'PBL']);
+
+  await page.locator('.method-tab[data-method="lbl"]').click();
+  await expect(page.locator('.method-tab[data-method="lbl"]')).toHaveClass(/active/);
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'First layer',
+    'Orient last layer',
+    'Permute last layer',
+  ]);
+  await expect(page.locator('#optCubeLlPlan')).toBeVisible();
+  await expect(page.locator('#optCubeMetric')).toBeHidden();
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+});
+
+test('4x4 reduction and Yau options, stop-after, single-stage and parity', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#puzzleSelect').selectOption('4x4');
+  await expect(page.locator('#cubeHeading')).toHaveText('Interactive 4x4x4');
+  await expect(page.locator('#puzzleMeta')).toContainText('96 facelets in URFDLB order');
+  await expect(page.locator('#stateInputHint')).toHaveText('96 characters · canonical state');
+  await expect(page.locator('#faceletInput')).toHaveValue(solvedCubeStateForTest(4));
+  await expect(page.locator('#stateStatus')).toContainText('Solved cube');
+  await expect(page.locator('#sizeField')).toBeHidden();
+  await expect(page.locator('#solveBtnLabel')).toHaveText('Solve 4x4x4');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+
+  await expect(page.locator('.method-tab')).toHaveCount(2);
+  await expect(page.locator('.method-tab[data-method="reduction"]')).toHaveClass(/active/);
+  await expect(page.locator('.method-tab[data-method="reduction"] .beta-badge')).toHaveCount(0);
+  await expect(page.locator('.method-tab[data-method="yau"] .beta-badge')).toHaveCount(1);
+  await expect(page.locator('.method-tab[data-method="yau"]')).toHaveAttribute('data-beta', 'true');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Centres',
+    'Edge pairing',
+    '3x3x3 stage',
+  ]);
+  await expect(page.locator('#planMeta')).toHaveText('3 stages');
+  await expect(page.locator('#optCubeParity')).toBeVisible();
+  await expect(page.locator('#optCubeMetric')).toBeVisible();
+  await expect(page.locator('#optCubeOptimalMode')).toBeVisible();
+  await expect(page.locator('#optCubeLlPlan')).toBeHidden();
+
+  // Yau is the remaining beta 4x4 method and exposes parity handling only.
+  await page.locator('.method-tab[data-method="yau"]').click();
+  await expect(page.locator('.method-tab[data-method="yau"]')).toHaveClass(/active/);
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'First two centres',
+    'Cross edges',
+    'Remaining centres',
+    'Edge pairing',
+    '3x3x3 stage',
+  ]);
+  await expect(page.locator('#planMeta')).toHaveText('5 stages');
+  await expect(page.locator('#optCubeParity')).toBeVisible();
+  await expect(page.locator('#optCubeMetric')).toBeHidden();
+  await expect(page.locator('#optCubeOptimalMode')).toBeHidden();
+  await expect(page.locator('#optCubeLlPlan')).toBeHidden();
+  await expect(page.locator('#cubeOptionsArea')).toBeVisible();
+
+  await page.locator('#scrambleInput').fill('U');
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  expect(await faceletLength(page)).toBe(96);
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('.result-summary .beta-badge')).toHaveCount(1);
+  await expect(page.locator('.stage-card .stage-name')).toHaveText([
+    'First two centres',
+    'Cross edges',
+    'Remaining centres',
+    'Edge pairing',
+    '3x3x3 stage',
+  ]);
+  await page.locator('#resetCubeBtn').click();
+  await expect(page.locator('#resultContent')).toBeHidden();
+
+  // Reduction stop-after returns a verified truncated prefix.
+  await page.locator('.method-tab[data-method="reduction"]').click();
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Centres',
+    'Edge pairing',
+    '3x3x3 stage',
+  ]);
+  await page.locator('#scrambleInput').fill('Rw U');
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await page.locator('#stopAfterSelect').selectOption('centers');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText(['Centres']);
+  await expect(page.locator('#planMeta')).toHaveText('Stopped after Centres');
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.verified-badge')).toContainText('Verified partial solve');
+  await expect(page.locator('.result-headline')).toHaveText('Stopped after Centres');
+  await expect(page.locator('#resultMeta')).toHaveText('Partial plan · verified');
+  await expect(page.locator('.stage-card .stage-name')).toHaveText(['Centres']);
+  await expect(page.locator('.partial-note')).toContainText('Stop after');
+
+  // Single-stage centres verifies its own goal and reports a partial result.
+  await page.locator('#resetCubeBtn').click();
+  await page.locator('#scrambleInput').fill('Rw U');
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await page.locator('#singleStageSelect').selectOption('centers');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText(['Centres']);
+  await expect(page.locator('#planMeta')).toHaveText('Single stage');
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.verified-badge')).toContainText('Verified stage solve');
+  await expect(page.locator('.result-headline')).toHaveText('Stage solved: Centres');
+  await expect(page.locator('.partial-note')).toContainText('Single-stage');
+  await expect(page.locator('.stage-card .stage-name')).toHaveText(['Centres']);
+
+  // Single-stage 3x3x3 on a scrambled 4x4 fails the centres precondition.
+  await page.locator('#resetCubeBtn').click();
+  await page.locator('#scrambleInput').fill('Rw U');
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await page.locator('#singleStageSelect').selectOption('three_by_three');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText(['3x3x3 stage']);
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('.result-error')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.result-error')).toContainText('precondition');
+  await expect(page.locator('#progressStatus')).toHaveText('Failed');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+
+  // Parity handling is passed through to the reduction solver.
+  await page.locator('#singleStageSelect').selectOption('');
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Centres',
+    'Edge pairing',
+    '3x3x3 stage',
+  ]);
+  await page.locator('label[for="cubeParityToggle"]').click();
+  await expect(page.locator('#cubeParityToggle')).not.toBeChecked();
+  await page.locator('#resetCubeBtn').click();
+  await page.locator('#scrambleInput').fill('R U F2');
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+
+  await page.locator('#scrambleInput').fill('R U 2R F2');
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('.result-error')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.result-error')).toContainText('parity handling is disabled');
+  await expect(page.locator('#progressStatus')).toHaveText('Failed');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+});
+
+test('NxN size controls, options, random scramble, state input and solve', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#puzzleSelect').selectOption('nxn');
+  await expect(page.locator('#cubeHeading')).toHaveText('Interactive NxNxN');
+  await expect(page.locator('#puzzleStatusBadge')).toHaveText('Implemented');
+  await expect(page.locator('#puzzleMeta')).toContainText('6*N*N facelets in URFDLB order');
+  await expect(page.locator('#sizeField')).toBeVisible();
+  await expect(page.locator('#cubeSizeInput')).toHaveValue('5');
+  await expect(page.locator('#stateInputHint')).toHaveText('150 characters · canonical state');
+  await expect(page.locator('#faceletInput')).toHaveValue(solvedCubeStateForTest(5));
+  await expect(page.locator('#stateStatus')).toContainText('Solved cube');
+  await expect(page.locator('#solveBtnLabel')).toHaveText('Solve NxNxN');
+  await expect(page.locator('#solveBtn')).toBeEnabled();
+
+  await expect(page.locator('.method-tab')).toHaveCount(3);
+  await expect(page.locator('.method-tab[data-method="reduction"]')).toHaveClass(/active/);
+  await expect(page.locator('.method-tab[data-method="reduction"] .beta-badge')).toHaveCount(0);
+  await expect(page.locator('.method-tab[data-method="yau"] .beta-badge')).toHaveCount(1);
+  await expect(page.locator('.method-tab[data-method="beginner"] .beta-badge')).toHaveCount(0);
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Centres',
+    'Edge pairing',
+    'Reduced 3x3x3 stage',
+  ]);
+  await expect(page.locator('#planMeta')).toHaveText('3 stages');
+  await expect(page.locator('#optCubeParity')).toBeVisible();
+  await expect(page.locator('#optCubeMetric')).toBeVisible();
+  await expect(page.locator('#optCubeOptimalMode')).toBeVisible();
+  await expect(page.locator('#optCubeLlPlan')).toBeHidden();
+
+  // Size validation rejects invalid and browser-hostile sizes without changing state.
+  await page.locator('#cubeSizeInput').fill('1');
+  await page.locator('#cubeSizeInput').press('Enter');
+  await expect(page.locator('#sizeError')).toBeVisible();
+  await expect(page.locator('#sizeError')).toContainText('greater than or equal to 2');
+  await expect(page.locator('#cubeSizeInput')).toHaveAttribute('aria-invalid', 'true');
+  expect(await faceletLength(page)).toBe(150);
+
+  await page.locator('#cubeSizeInput').fill('1001');
+  await page.locator('#cubeSizeInput').press('Enter');
+  await expect(page.locator('#sizeError')).toBeVisible();
+  await expect(page.locator('#sizeError')).toContainText('between 2 and 1000');
+  expect(await faceletLength(page)).toBe(150);
+
+  await page.locator('#cubeSizeInput').fill('4');
+  await page.locator('#cubeSizeInput').press('Enter');
+  await expect(page.locator('#sizeError')).toBeHidden();
+  await expect(page.locator('#stateInputHint')).toHaveText('96 characters · canonical state');
+  await expect.poll(() => faceletLength(page)).toBe(96);
+  await expect(page.locator('#faceletInput')).toHaveValue(solvedCubeStateForTest(4));
+  await expect(page.locator('#stateStatus')).toContainText('Solved cube');
+
+  // Canonical state validation and application.
+  await page.locator('.facelet-details summary').click();
+  await page.locator('#faceletInput').fill('A'.repeat(96));
+  await page.locator('#applyFaceletBtn').click();
+  await expect(page.locator('#faceletError')).not.toHaveText('');
+  await expect(page.locator('#stateStatus')).toContainText('Solved cube');
+  await page.locator('#faceletInput').fill(solvedCubeStateForTest(4));
+  await page.locator('#applyFaceletBtn').click();
+  await expect(page.locator('#faceletError')).toHaveText('');
+  await expect(page.locator('#stateStatus')).toContainText('Custom facelet state');
+  await expect(page.locator('#stateMeta')).toHaveText('facelets');
+
+  await page.locator('#scrambleInput').fill("R U Rw' 2R2");
+  await page.locator('#applyScrambleBtn').click();
+  await expect(page.locator('#scrambleError')).toBeHidden();
+  await expect(page.locator('#stateStatus')).toContainText('Scramble applied');
+  await expect(page.locator('#stateMeta')).toHaveText('4-move scramble');
+  expect(await faceletLength(page)).toBe(96);
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#resultContent')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.verified-badge')).toContainText('Verified solution');
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('#resultMeta')).toContainText('moves · verified');
+  await expect(page.locator('.stage-card .stage-name')).toHaveText([
+    'Centres',
+    'Edge pairing',
+    'Reduced 3x3x3 stage',
+  ]);
+  const total = Number((await page.locator('#playbackCounter').innerText()).split('/')[1].trim());
+  expect(total).toBeGreaterThan(0);
+  await page.locator('#playbackScrubber').evaluate((el: HTMLInputElement, max: string) => {
+    el.value = max;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, String(total));
+  await expect(page.locator('#playbackStage')).toHaveText('Puzzle solved');
+
+  // Random scramble uses the size-aware engine API and solves end to end.
+  await page.locator('#randomScrambleBtn').click();
+  await expect(page.locator('#scrambleInput')).not.toHaveValue('');
+  await expect(page.locator('#stateStatus')).toContainText('Random scramble applied');
+  await expect(page.locator('#stateMeta')).toContainText(/-move scramble/);
+  expect(await faceletLength(page)).toBe(96);
+  await page.locator('#solveBtn').click();
+  await expect(page.locator('#progressStatus')).toHaveText('Done', { timeout: 30_000 });
+  await expect(page.locator('.result-headline')).toHaveText('Full puzzle solved');
+  await expect(page.locator('#resultMeta')).toContainText('moves · verified');
+
+  // NxN method-specific option visibility and plans.
+  await page.locator('.method-tab[data-method="yau"]').click();
+  await expect(page.locator('.method-tab[data-method="yau"]')).toHaveClass(/active/);
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'First two centres',
+    'Cross edges',
+    'Remaining centres',
+    'Edge pairing',
+    '3x3x3 stage',
+  ]);
+  await expect(page.locator('#planMeta')).toHaveText('5 stages');
+  await expect(page.locator('#optCubeParity')).toBeVisible();
+  await expect(page.locator('#optCubeMetric')).toBeHidden();
+  await expect(page.locator('#optCubeOptimalMode')).toBeHidden();
+  await expect(page.locator('#optCubeLlPlan')).toBeHidden();
+  await expect(page.locator('#cubeOptionsArea')).toBeVisible();
+
+  await page.locator('.method-tab[data-method="beginner"]').click();
+  await expect(page.locator('.method-tab[data-method="beginner"]')).toHaveClass(/active/);
+  await expect(page.locator('#planStages .plan-step-name')).toHaveText([
+    'Centres',
+    'Edge pairing',
+    '3x3x3 stage',
+  ]);
+  await expect(page.locator('#planMeta')).toHaveText('3 stages');
+  await expect(page.locator('#cubeOptionsArea')).toBeHidden();
+  await expect(page.locator('#sizeField')).toBeVisible();
+
+  // The selected NxN size is part of the per-puzzle snapshot.
+  await page.locator('#puzzleSelect').selectOption('3x3');
+  await expect(page.locator('#cubeHeading')).toHaveText('Interactive cube');
+  await expect(page.locator('#sizeField')).toBeHidden();
+  await page.locator('#puzzleSelect').selectOption('nxn');
+  await expect(page.locator('#cubeHeading')).toHaveText('Interactive NxNxN');
+  await expect(page.locator('#cubeSizeInput')).toHaveValue('4');
+  await expect(page.locator('#stateInputHint')).toHaveText('96 characters · canonical state');
+  expect(await faceletLength(page)).toBe(96);
 });

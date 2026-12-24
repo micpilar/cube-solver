@@ -40,7 +40,13 @@ void testRegistry() {
     for (const char* id : ids) check(findPuzzleDescriptor(id) != nullptr, std::string("descriptor ") + id);
     check(findPuzzleDescriptor("3x3")->implemented, "3x3 implemented");
     check(findPuzzleDescriptor("sq1")->implemented, "sq1 implemented");
-    check(!findPuzzleDescriptor("2x2")->implemented, "2x2 planned");
+    check(findPuzzleDescriptor("2x2")->implemented, "2x2 implemented");
+    check(findPuzzleDescriptor("4x4")->implemented, "4x4 implemented");
+    check(findPuzzleDescriptor("nxn")->implemented, "nxn implemented");
+    check(findPuzzleDescriptor("nxn")->arbitrarySize, "nxn arbitrary size");
+    check(findPuzzleDescriptor("2x2")->renderer == "cube3d", "2x2 renderer metadata");
+    check(findPuzzleDescriptor("4x4")->renderer == "cube3d", "4x4 renderer metadata");
+    check(findPuzzleDescriptor("nxn")->renderer == "cube3d", "nxn renderer metadata");
     check(findPuzzleDescriptor("sq1")->renderer == "sq1", "sq1 renderer metadata");
 
     auto hasMethod = [&](const char* pid, const char* mid, bool beta, bool implemented) {
@@ -51,9 +57,14 @@ void testRegistry() {
     };
     check(hasMethod("3x3", "optimal", false, true), "3x3 optimal");
     check(hasMethod("3x3", "bld", false, true), "3x3 bld");
-    check(hasMethod("2x2", "ortega", false, false), "2x2 ortega");
-    check(hasMethod("4x4", "yau", true, false), "4x4 yau beta");
-    check(hasMethod("nxn", "beginner", false, false), "nxn beginner");
+    check(hasMethod("2x2", "optimal", false, true), "2x2 optimal");
+    check(hasMethod("2x2", "ortega", false, true), "2x2 ortega");
+    check(hasMethod("2x2", "lbl", false, true), "2x2 lbl");
+    check(hasMethod("4x4", "reduction", false, true), "4x4 reduction");
+    check(hasMethod("4x4", "yau", true, true), "4x4 yau beta");
+    check(hasMethod("nxn", "reduction", false, true), "nxn reduction");
+    check(hasMethod("nxn", "yau", true, true), "nxn yau beta");
+    check(hasMethod("nxn", "beginner", false, true), "nxn beginner");
     check(hasMethod("sq1", "vandenbergh", false, true), "sq1 vandenbergh");
     check(hasMethod("sq1", "lin", false, true), "sq1 lin graduated from beta");
     check(hasMethod("skewb", "sarah", true, false), "skewb sarah beta");
@@ -93,11 +104,17 @@ void testRegistry() {
     size_t betaCount = 0;
     for (size_t pos = 0; (pos = json.find("\"beta\":true", pos)) != std::string::npos; ++pos)
         ++betaCount;
-    check(betaCount == 7, "puzzlesJson carries exactly the 7 planned beta flags");
+    check(betaCount == 7, "puzzlesJson carries exactly 7 beta flags (cube yau + planned)");
     for (const auto& p : list) {
-        if (!p.implemented) continue;
-        for (const auto& m : p.methods)
-            check(!m.beta, "no implemented method is beta: " + p.id + "/" + m.id);
+        for (const auto& m : p.methods) {
+            const bool cubeBeta = (p.id == "4x4" || p.id == "nxn") && m.id == "yau";
+            if (p.implemented && p.id != "4x4" && p.id != "nxn")
+                check(!m.beta, "no implemented 3x3/sq1 method is beta: " + p.id + "/" + m.id);
+            if (p.id == "2x2" || p.id == "4x4" || p.id == "nxn") {
+                check(m.implemented, "cube-family method implemented: " + p.id + "/" + m.id);
+                check(m.beta == cubeBeta, "cube-family beta policy: " + p.id + "/" + m.id);
+            }
+        }
     }
     check(json.find("\"id\":\"lin\",\"name\":\"Lin\"") != std::string::npos, "sq1 Lin in registry JSON");
 }
@@ -153,7 +170,7 @@ void testGenericPlans() {
     check(!plan.stopChoices.empty(), "3x3 generic plan stop choices");
 
     PuzzleRunConfig planned;
-    check(!buildPuzzlePlan("2x2", planned, plan, &err), "planned puzzle plan rejected");
+    check(!buildPuzzlePlan("skewb", planned, plan, &err), "planned puzzle plan rejected");
     check(err.find("not implemented") != std::string::npos, "planned puzzle error message");
 }
 
@@ -173,8 +190,11 @@ void testParsingAndRandom() {
     check(!parsePuzzleInput("sq1", "", false, again, &err, nullptr), "non-empty sq1 required");
     check(parsePuzzleInput("sq1", "", true, again, &err, nullptr), "empty allowed -> solved");
     check(again == sq1::stateToString(sq1::State::solved()), "empty -> solved state");
-    check(!parsePuzzleInput("2x2", "", true, again, &err, nullptr),
-          "planned puzzle parse rejected");
+    check(parsePuzzleInput("2x2", "", true, again, &err, nullptr),
+          "2x2 empty allowed -> solved");
+    check(again.size() == 24, "2x2 canonical state is 24 facelets");
+    check(!parsePuzzleInput("2x2", "R U F2", false, again, &err, nullptr) ? false : true,
+          "2x2 scramble parse");
 
     check(parsePuzzleInput("3x3", "R U R' U' F2 L D B' R2 U2", false, canonical, &err, &wasCanonical),
           "3x3 scramble parse");
@@ -192,7 +212,8 @@ void testParsingAndRandom() {
     check(randomPuzzleScramble("3x3", 20, scr1, &err), "3x3 random scramble generates");
     check(parsePuzzleInput("3x3", scr1, false, again, &err, nullptr), "3x3 random scramble parses");
     check(!randomPuzzleScramble("nope", 20, scr1, &err), "unknown puzzle random rejected");
-    check(!randomPuzzleScramble("2x2", 20, scr1, &err), "planned puzzle random rejected");
+    check(randomPuzzleScramble("2x2", 20, scr1, &err), "2x2 random scramble generates");
+    check(parsePuzzleInput("2x2", scr1, false, again, &err, nullptr), "2x2 random scramble parses");
 }
 
 void testCube3AdapterParity() {
@@ -267,7 +288,7 @@ void testCube3AdapterParity() {
     check(legJson.find("\"puzzle\"") == std::string::npos, "legacy 3x3 JSON unchanged (no puzzle key)");
 
     std::string ferr;
-    check(createPuzzleSession("2x2", &ferr) == nullptr, "planned puzzle session rejected");
+    check(createPuzzleSession("skewb", &ferr) == nullptr, "planned puzzle session rejected");
     check(ferr.find("not implemented") != std::string::npos, "planned session error text");
     check(createPuzzleSession("unknown", &ferr) == nullptr, "unknown puzzle session rejected");
 }

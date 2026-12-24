@@ -4,6 +4,7 @@ export type SearchDepth = 'off' | 'normal' | 'extended';
 
 export interface SolveConfig {
   puzzle?: string;
+  size?: number;
   method: string;
   neutrality: Neutrality;
   searchDepth: SearchDepth;
@@ -11,6 +12,7 @@ export interface SolveConfig {
   metric: 'HTM' | 'QTM';
   optimalMode: 'fast' | 'optimal';
   llPlan: string;
+  parity: boolean;
   ollLooks: number;
   pllLooks: number;
   customChain: string;
@@ -91,6 +93,7 @@ export interface SolveResult {
   error?: string;
   exitCode?: number;
   puzzle?: string;
+  size?: number;
   method?: string;
   methodName?: string;
   beta?: boolean;

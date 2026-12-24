@@ -4,17 +4,23 @@ A fast multi-puzzle speedcube solver with a C++20 core, a command-line
 interface, and a static web app compiled from the same core to WebAssembly.
 
 - **Web app (GitHub Pages):** https://micpilar.github.io/cube-solver/
-- **Implemented puzzles:** 3×3×3 and Square-1. The shared puzzle registry also
-  publishes the full planned matrix (2×2, 4×4, NxN, Skewb, Clock, Megaminx,
-  Pyraminx, FTO), exposed as disabled entries with status and method names in
-  the CLI, WASM and web UI.
+- **Implemented puzzles:** 3×3×3, 2×2×2, 4×4×4, arbitrary NxN, and Square-1.
+  The shared puzzle registry also publishes the remaining planned matrix
+  (Skewb, Clock, Megaminx, Pyraminx, FTO), exposed as disabled entries with
+  status and method names in the CLI, WASM and web UI.
 - **3×3×3 methods:** Optimal (two-phase Kociemba), CFOP with deep last-layer
   subset customisation, Roux, ZZ, Petrus, and blindfolded (Old Pochmann and
   M2/OP).
+- **Cube family methods:** 2×2×2 Optimal (HTM/QTM), Ortega and Layer-by-layer;
+  4×4×4 Reduction and Yau (beta); arbitrary NxN Reduction, Beginner reduction
+  and Yau (beta). Every cube-family method has verified per-stage goals, and
+  arbitrary sizes (N ≥ 2) are addressed via `--size N` / `size=N`.
 - **Square-1 methods:** Vandenbergh and Lin (both graduated from beta).
-  Planned future advanced methods are flagged `beta` in CLI output, JSON and
-  the web UI until full soak coverage passes (`MULTI_PUZZLE_PLAN.md`); no
-  currently implemented method is beta.
+  Advanced methods flagged `beta` stay visibly labelled in the CLI, JSON,
+  WASM registry and web UI until they pass full soak coverage
+  (`MULTI_PUZZLE_PLAN.md`). Currently the only beta methods are 4×4 Yau and
+  NxN Yau; all 3×3×3, 2×2×2, 4×4×4 Reduction, NxN Reduction/Beginner and
+  Square-1 methods are non-beta.
 - **Stop anywhere:** stop after any stage, or solve a single selected stage
   with precondition validation.
 - **White-bottom default:** CFOP, Roux, ZZ and Petrus solve in a white-bottom
@@ -40,34 +46,39 @@ core is compiled to single-threaded WebAssembly and runs inside a Web Worker,
 so the UI stays responsive while long searches stream progress and can be
 cancelled.
 
-- **Registry-driven puzzle selector:** 3×3×3 and Square-1 are implemented;
-  planned puzzles and their methods are listed disabled with status/method
-  labels from the shared registry. Methods flagged `beta` in the registry show
-  a visible `BETA` badge in the method tabs and result summary; all implemented
-  3×3×3 and Square-1 methods are out of beta.
-- **Interactive 3D views:** the 3D cube (white-bottom default, drag to orbit,
-  paint stickers with a colour palette) and a 3D Square-1 (orbit, wedge
-  pieces, twist/slash animations) both drive state preview and solution
-  playback. Every puzzle has a `PuzzleView` implementation.
+- **Registry-driven puzzle selector:** 3×3×3, 2×2×2, 4×4×4, NxN and Square-1
+  are implemented; remaining puzzles and their methods are listed disabled with
+  status/method labels from the shared registry. Methods flagged `beta` in the
+  registry (4×4 Yau, NxN Yau) show a visible `BETA` badge in the method tabs
+  and result summary.
+- **Interactive 3D views:** a shared arbitrary-N 3D cube (2×2 through large
+  NxN, white-bottom default for 3×3, drag to orbit, paint stickers with a
+  colour palette) and a 3D Square-1 (orbit, wedge pieces, twist/slash
+  animations) both drive state preview and solution playback. Every puzzle has
+  a `PuzzleView` implementation.
+- **NxN size control:** the web UI exposes an integer size field (2–1000 for
+  the browser 3D view) and accepts arbitrary NxN states; invalid sizes are
+  rejected without discarding the current view/state.
 - **Playback and controls:** apply a scramble, reset to the puzzle's solved
   state, generate a random scramble, and watch the solution play back move by
   move (without colour flashing) with play/pause, step, scrubbing, speed
   control, and per-stage "Play" buttons.
 - **Secondary text input:** WCA scramble notation or canonical state input
-  (3×3: 54-character facelets in URFDLB order, colour aliases W/Y/G/O accepted;
-  Square-1: 25-character canonical slot state, or `(x,y)/` scramble from
-  solved).
-- **Method builder:** method tabs, contextual options, resolved-plan preview,
-  stop-after picker, single-stage picker (with precondition validation), and
-  3×3 colour neutrality, multi-solution search depth, optimal mode/metric, BLD
-  edge method, custom last-layer chains.
+  (3×3: 54-character facelets, 2×2: 24, NxN: 6·N² facelets in URFDLB order,
+  colour aliases W/Y/G/O accepted; Square-1: 25-character canonical slot
+  state, or `(x,y)/` scramble from solved).
+- **Method builder:** method tabs, contextual options (including cube-family
+  parity handling, metric, 2×2 optimal mode and `llPlan`-compatible options),
+  resolved-plan preview, stop-after picker, single-stage picker (with
+  precondition validation), and 3×3 colour neutrality, multi-solution search
+  depth, optimal mode/metric, BLD edge method, custom last-layer chains.
 - **Progress dashboard:** stage rail, phase, nodes, speed, depth/bound, table
   loading, elapsed timer, and a Cancel button.
 - **Result view:** verified badge, totals (HTM/QTM/moves for 3×3; moves for
-  Square-1), stage cards with algorithm, case, fallback notes, timings,
-  per-stage copy, and clipboards for full solution/stages. Blindfolded solves
-  add Speffz edge/corner memo, parity and grouped execution with
-  setup/algorithm/undo.
+  cube-family; moves for Square-1), stage cards with algorithm, case, fallback
+  notes, timings, per-stage copy, and clipboards for full solution/stages.
+  Blindfolded solves add Speffz edge/corner memo, parity and grouped execution
+  with setup/algorithm/undo.
 
 ### Run the web app locally
 
@@ -87,9 +98,9 @@ Tests:
 
 ```bash
 cd web
-npm run test:wasm                   # Node smoke test over the WASM bridge (39 checks)
+npm run test:wasm                   # Node smoke test over the WASM bridge (42 checks)
 npx playwright install chromium     # once, if not already installed
-npm run test:e2e                    # Playwright browser tests (16 specs)
+npm run test:e2e                    # Playwright browser tests (19 specs)
 ```
 
 The WASM build is emitted into `web/public/wasm/` (ignored by git) and is built
@@ -160,6 +171,18 @@ echo "R U R' U' F2 L D B' R2 U2" | ./build/cube-solver solve - --method roux --j
 ./build/cube-solver solve --puzzle sq1 --method lin --state 22566799adde00bbc1ff83440 --json
 ./build/cube-solver solve --puzzle sq1 "(-2,-1)/(3,0)/(-4,-3)/" --single-stage co
 ./build/cube-solver validate --puzzle sq1 001223445667899abbcddeff1
+
+# Cube family: 2x2, 4x4, arbitrary NxN (numeric aliases like 5x5 route to nxn --size 5)
+./build/cube-solver solve --puzzle 2x2 "R U R' F2"
+./build/cube-solver solve --puzzle 2x2 --method ortega --json "R U R' F2"
+./build/cube-solver solve --puzzle 4x4 --method reduction --stop-after centers "Rw U"
+./build/cube-solver solve --puzzle 4x4 --method yau --json "Rw U"
+./build/cube-solver solve --puzzle 4x4 --parity false "R U F2"
+./build/cube-solver solve --puzzle nxn --size 5 "R U Rw' 2R2"
+./build/cube-solver solve --puzzle nxn --size 4 --method beginner --json "R U Rw' 2R2"
+./build/cube-solver solve --puzzle nxn --size 4 --state <96-char canonical URFDLB state>
+./build/cube-solver solve --puzzle 4x4 --single-stage centers "Rw U"
+./build/cube-solver validate --puzzle nxn --size 4 "R U Rw' 2R2"
 ```
 
 Other commands: `puzzles [--json]` prints the shared puzzle registry;
@@ -174,22 +197,23 @@ the version. `--puzzle NAME` (default `3x3`) selects the puzzle by id or alias;
 
 | Option | Meaning |
 |---|---|
-| `-m, --method NAME` | 3×3: `optimal`, `cfop` (default), `roux`, `zz`, `petrus`, `bld`; Square-1: `vandenbergh` (default), `lin` |
-| `--puzzle NAME` | Puzzle id or alias (default `3x3`); planned puzzles report their planned status |
-| `--state STATE` | Canonical puzzle state (3×3: 54 facelets; Square-1: 25-char slot state) |
-| `--size N` | NxN size (`N >= 2`, arbitrary); required for `--puzzle nxn` |
-| `--stop-after STAGE` | Stop after that plan stage (stage IDs come from `methods --json` or the plan) |
-| `--single-stage STAGE` | Solve only that stage if its preconditions hold; conflicts with `--stop-after` |
+| `-m, --method NAME` | 3×3: `optimal`, `cfop` (default), `roux`, `zz`, `petrus`, `bld`; 2×2: `optimal` (default), `ortega`, `lbl`; 4×4: `reduction` (default), `yau`; NxN: `reduction` (default), `beginner`, `yau`; Square-1: `vandenbergh` (default), `lin` |
+| `--puzzle NAME` | Puzzle id or alias (default `3x3`); `2x2`, `4x4`, `nxn`, numeric aliases (`5x5`, `7x7x7`, ... route to `nxn` with that size), `sq1`; planned puzzles report their planned status |
+| `--state STATE` | Canonical puzzle state (3×3: 54 facelets; 2×2: 24; NxN: 6·N²; Square-1: 25-char slot state) |
+| `--size N` | NxN size (`N >= 2`, arbitrary); required for `--puzzle nxn` (also `--size=N`) |
+| `--stop-after STAGE` | Stop after that plan stage (stage IDs come from `methods --json` or the plan); truncated cube-family prefixes report `complete=false` with verified goals |
+| `--single-stage STAGE` | Solve only that stage if its preconditions hold and its goal is verified; conflicts with `--stop-after` |
 | `--neutrality MODE` | `white`/`fixed` (white-bottom only, default), `white-yellow`/`opposite`/`wy`, or `full-cn`/`full`/`cn` (CFOP/Roux/ZZ/Petrus). Canonical JSON names stay `fixed`, `opposite`, `full` with display labels White, White-Yellow, Full CN. |
 | `--search-depth LEVEL` | `off` (one solution), `normal` (default; up to 4 early-stage candidates) or `extended` (up to 8); aliases `--multi-solution`, `--solutions`; numeric 0/1/2 accepted (CFOP/Roux/ZZ/Petrus) |
-| `--ll-plan NAME` | `oll_pll` (default), `coll_epll`, `ollcp_epll`, `zbll`, `zbls_zbll`, `wv`, `vhls`, `custom` |
+| `--ll-plan NAME` | 3×3: `oll_pll` (default), `coll_epll`, `ollcp_epll`, `zbll`, `zbls_zbll`, `wv`, `vhls`, `custom`; 2×2 Ortega/LBL accept the option for registry compatibility |
 | `--oll-looks N`, `--pll-looks N` | 1 or 2 looks for `oll_pll` |
 | `--custom-chain LIST` | Comma-separated stages for `--ll-plan custom` (must end with `pll`, `epll` or `zbll`) |
 | `--zz-cross` | Build EOCross instead of EOLine |
 | `--roux-eolr` | Combined EOLR stage instead of split LSE 4a/4b |
 | `--roux-right-block` | Use the right-hand block frame |
-| `--metric METRIC` | `htm` (default) or `qtm` for optimal |
+| `--metric METRIC` | `htm` (default) or `qtm` for optimal search and cube-family final 3×3 stage |
 | `--optimal-mode MODE` | `fast` (default) or `optimal` (proven optimal); alias `--mode` |
+| `--parity BOOL` | Enable/disable parity handling (default `true`; 4×4 and NxN) |
 | `--bld-edges EDGES` | `m2` (default; M2 edges + OP corners) or `op` (Old Pochmann edges + corners) |
 | `--time-limit-ms N`, `--node-limit N` | Resource limits (0 = unlimited) |
 | `--threads N` | Accepted for compatibility; solver is single-threaded |
@@ -215,21 +239,24 @@ input or cube state, `4` solve failure / cancel / limit reached.
 stdout.
 
 For non-3×3 puzzles, `solve --json` emits the shared generic result schema:
-`ok`, `exitCode`, `puzzle`, `method`, `methodName`, `beta`, `singleStage`,
-`stopAfter`, `inputState`, `verified`, `solved`, `complete`, `htm`, `qtm`,
-`stm`, `moveCount`, `elapsedMs`, `nodes`, `solutionsFound`, `nodesPerSec`,
-`solution`, `plan` and `stages` (with `index`, `id`, `name`, `alg`, `moves`,
-`moveCount`, `htm`, `qtm`, `case`, `fallback`, `note`, `nodes`, `elapsedMs`).
-For example, Square-1 `htm`, `qtm` and `moveCount` are equal because each
-twist `(x,y)` and each `/` counts as one move. The 3×3 JSON schema is
-unchanged from earlier releases.
+`ok`, `exitCode`, `puzzle`, `size` (NxN), `method`, `methodName`, `beta`,
+`singleStage`, `stopAfter`, `inputState`, `verified`, `solved`, `complete`,
+`htm`, `qtm`, `stm`, `moveCount`, `elapsedMs`, `nodes`, `solutionsFound`,
+`nodesPerSec`, `solution`, `plan` and `stages` (with `index`, `id`, `name`,
+`alg`, `moves`, `moveCount`, `htm`, `qtm`, `case`, `fallback`, `note`, `nodes`,
+`elapsedMs`). For example, Square-1 `htm`, `qtm` and `moveCount` are equal
+because each twist `(x,y)` and each `/` counts as one move. The 3×3 JSON
+schema is unchanged from earlier releases.
 
 For non-3×3 inputs, `--facelets` remains 3×3-only; use the puzzle's WCA
 scramble notation or `--state`. `--json` errors return
-`{"ok":false,"error":...,"exitCode":N}`. The result includes `"beta":false`
-for all currently implemented 3×3×3 and Square-1 methods; any future method
-still flagged `beta` in the registry carries `"beta":true` and is labelled
-`(beta)` in human output.
+`{"ok":false,"error":...,"exitCode":N}`. The result includes
+`"beta":false` for all graduated methods (all 3×3×3, 2×2×2, 4×4×4 Reduction,
+NxN Reduction/Beginner and Square-1 methods); `4x4.yau` and `nxn.yau` carry
+`"beta":true` and are labelled `(beta)` in human output. Stage pipelines that
+are truncated by `--stop-after` return `complete=false` while each completed
+stage goal is still verified; single-stage responses report `complete=false`
+with a verified stage solve (or an exit-code 2 precondition error).
 
 ## Methods and subsets
 
@@ -289,6 +316,60 @@ app.
   verified in-repo by the move engine and exhaustive closure tests; no
   third-party GPL code or data is copied.
 
+## Cube family (2×2, 4×4, arbitrary NxN)
+
+The cube-family engine is parameterised by size with no fixed compile-time
+maximum. Sizes are validated only against arithmetic limits (`N >= 2` and
+`6*N*N` fitting the facelet index type), so any physically representable NxN
+can be planned and solved; `nxn` takes `--size N` / `size=N` (CLI, WASM and web
+UI), and numeric aliases such as `5x5` or `7x7x7` route to `nxn` with that size.
+The canonical state is `6*N*N` facelets in URFDLB order (24 for 2×2, 54 for
+3×3, 96 for 4×4, 150 for 5×5). The notation parser/formatter accepts WCA-style
+face turns, wide moves (`Rw`, `3Rw`), numbered inner slices (`2R`), layer
+ranges (`2-3Lw`), lowercase wide aliases (`r` = `Rw`) and whole-cube rotations
+`x y z`; `M/E/S` are 3×3-only. Moves on 2×2 are face turns and rotations.
+Every facelet permutation is generated directly from the move definition and
+unit-tested for inverse/repeat round-trips through size 10+.
+
+- **2×2 methods:** Optimal (`optimal`, HTM or QTM, `fast`/`optimal` mode),
+  Ortega (`face` → `oll` → `pbl`), and Layer-by-layer (`first_layer` → `oll` →
+  `pll`). All three are non-beta; the optimal table warms in under a second on
+  first use and all methods solve in well under a millisecond warm.
+- **4×4 methods:** Reduction (`centers` → `edge_pairing` → `three_by_three`)
+  and Yau (`first_centers` → `cross_edges` → `remaining_centers` →
+  `edge_pairing` → `three_by_three`, still `beta`). Reduction supports
+  `--parity true|false`, `--metric htm|qtm` and `--optimal-mode`; Yau accepts
+  `--parity`. Disabling parity on a state with an odd wing orbit fails with
+  exit code 4 and a clear error. Centres/edge pairing are verified by stage
+  goal predicates before the final 3×3 stage.
+- **NxN methods:** Reduction (`centers` → `edge_pairing` → `reduce_to_3x3`),
+  Beginner reduction (`centers` → `edge_pairing` → `three_by_three`), and Yau
+  (`first_centers` → `cross_edges` → `remaining_centers` → `edge_pairing` →
+  `three_by_three`, still `beta`). Reduction supports parity, metric and
+  optimal mode; Yau accepts parity; Beginner takes size only. Final 3×3
+  reduced states are solved with the verified 3×3 engine.
+- **Stage semantics:** each stage has a registry-described verifiable goal.
+  `--stop-after` returns the verified prefix with `complete=false` unless the
+  final stage was requested; `--single-stage` ignores earlier moves, enforces
+  the preceding stage's goal as a precondition and verifies its own goal,
+  always reporting `complete=false`. Solutions, including all stage
+  boundaries, are replayed on the facelet engine before being returned.
+- **3D view and web UI:** the shared `Cube3D` view rebuilds arbitrary N×N
+  sticker geometry (browser view limited to 2–1000 with validation), supports
+  sticker painting, scramble/state application and solution playback, and uses
+  the same facelet ordering as the C++ engine. The web UI shows per-method
+  options (`parity`, `metric`, `optimalMode`, 2×2 `llPlan` compatibility) and
+  preserves size and option state in per-puzzle snapshots.
+- **Beta status:** 4×4 Yau and NxN Yau remain flagged `beta` in the single
+  registry, CLI/JSON, WASM method JSON and web UI badges. All other cube-family
+  methods are graduated (non-beta) with CTest, 10,000-state CI soak, 200,000-
+  state nightly soak, CLI JSON/exit-code tests, WASM smoke and Playwright
+  coverage; the soak validates distinct random states, stage goals and final
+  replay for every method.
+- **Algorithm source:** centre/edge-pairing routines, 2×2 tables and
+  parity/move sequences are generated or derived in-repo and verified by the
+  move engine and randomized soak; no third-party GPL code or data is copied.
+
 Subset pipelines automatically insert required setup stages (for example EOLL
 before COLL, or EOCross before WV in CFOP) and fall back cleanly with a note if
 a case is not in a table. Single-stage mode validates preconditions up front
@@ -300,16 +381,20 @@ for all exposed stage IDs: `cross`, `f2l`, `f2l3`, `f2l_last`, `f2l_last_eo`,
 
 ### Scope and limits (v1)
 
-- Implemented puzzles: 3×3×3 and Square-1; planned puzzle entries (2×2, 4×4,
-  NxN, Skewb, Clock, Megaminx, Pyraminx, FTO) are present in the registry and
-  disabled until their phases land. CLI only on native platforms (no native
-  GUI); web app is the graphical interface.
+- Implemented puzzles: 3×3×3, 2×2×2, 4×4×4, arbitrary NxN and Square-1;
+  remaining planned puzzle entries (Skewb, Clock, Megaminx, Pyraminx, FTO) are
+  present in the registry and disabled until their phases land. CLI only on
+  native platforms (no native GUI); web app is the graphical interface.
 - No 1LLL set in v1. No 3-style blindfolded solver.
 - No scramble generator or timer bundled in the CLI (random scrambles are
   available through the WASM/web interface and deterministic helpers in tests).
-- Planned future advanced methods keep their registry `beta` flags until they
-  pass the full soak policy in `MULTI_PUZZLE_PLAN.md`; every implemented
-  3×3×3 and Square-1 method is fully graduated (not beta).
+- Advanced methods keep their registry `beta` flags until they pass the full
+  soak policy in `MULTI_PUZZLE_PLAN.md`: currently only 4×4 Yau and NxN Yau
+  remain beta; every other implemented 3×3×3, 2×2×2, 4×4×4 Reduction, NxN
+  Reduction/Beginner and Square-1 method is non-beta.
+- The browser 3D view accepts NxN sizes 2–1000 (with validation); the C++
+  engine, CLI and WASM solver accept any N ≥ 2 up to the arithmetic/facelet
+  addressability limit, with explicit allocation errors for impossible sizes.
 - WebAssembly build is single-threaded (works on plain GitHub Pages without
   SharedArrayBuffer). Kociemba tables are cached in memory in the browser and in
   a binary file (`kociemba_dist_v1.bin`, magic/version/checksum verified) for
@@ -322,10 +407,13 @@ for all exposed stage IDs: `cross`, `f2l`, `f2l3`, `f2l_last`, `f2l_last_eo`,
 ## Architecture
 
 ```
-include/cube/          public headers (model, search, methods, algs, pipeline, report, puzzle/sq1)
+include/cube/          public headers (model, search, methods, algs, pipeline, report, puzzle,
+                       sq1, nxn, nxn_model, cube2_solver, nxn_solver)
 src/core/              cube model, facelets, move engine, notation, puzzle/method registry
 src/solvers/           Kociemba, algorithm lookup tables, stage solvers, BLD, pipeline,
-                       report JSON, generic PuzzleSession + Cube3Adapter, Square-1 session
+                       report JSON, generic PuzzleSession + Cube3Adapter + CubeFamilyAdapter,
+                       2x2 solver, NxN reduction/Yau/beginner solver, Square-1 session
+src/nxn/               arbitrary-NxN state, geometry, move algebra, parser/formatter, model
 src/sq1/               Square-1 state, WCA notation, validation, shape/move algebra and solver
 src/generated/         generated algorithm data (Alg-Trainer extraction, own ZZ F2L search)
 src/cli/               CLI (solve/puzzles/methods/validate/tables/version, human + JSON + JSONL)
@@ -333,27 +421,31 @@ src/wasm/              flat C ABI bridge (plain C exports, single-threaded, puzz
 web/                   Vite + TypeScript + Three.js app; Web Worker owns WASM
 third_party/           vendored Alg-Trainer dataset + MIT licence
 tools/                 WASM build script, Alg-Trainer extractor, ZZ F2L generator
-tests/                 C++ unit/pipeline/Square-1/generic-session tests, CLI shell suite
-bench/                 native + WASM benchmark tools and results
+tests/                 C++ unit/pipeline/Square-1/NxN/cube-family/session/soak tests, CLI shell suite
+bench/                 native + WASM benchmark tools and results (incl. cube-family benchmark)
 ```
 
 The CLI and WASM bridge drive the generic `PuzzleSession` interface: the
 existing 3×3 `SolveSession` is wrapped by `Cube3Adapter` without changing its
-solver or legacy JSON, and Square-1 implements `PuzzleSession` directly. The
-shared `PuzzleRegistry` (`cs_puzzles_json`, `puzzles --json`, worker ready
-message) is the single source of truth for implemented/planned status, beta
-flags, stages, options and aliases. WASM adds `cs_puzzles_json`,
-`cs_parse_puzzle_scramble` and `cs_random_scramble`; existing `cs_*` calls
-retain 3×3 semantics, and generic configs set `puzzle=`. The web worker posts
-progress at most every ~55 ms and handles `parse`, `plan`, `solve`, and
-`cancel` messages; the 3D cube/Square-1 views and playback use local
-TypeScript move engines for instant feedback, while the WASM core remains the
-solving and validation authority.
+solver or legacy JSON, the cube family uses `CubeFamilyAdapter` around the 2×2
+and NxN solvers (synchronous stage runs surfaced through resumable steps), and
+Square-1 implements `PuzzleSession` directly. The shared `PuzzleRegistry`
+(`cs_puzzles_json`, `puzzles --json`, worker ready message) is the single source
+of truth for implemented/planned status, beta flags, stages, options and
+aliases. WASM adds `cs_puzzles_json`, `cs_parse_puzzle_scramble(_size)` and
+`cs_random_scramble(_size)`; existing `cs_*` calls retain 3×3 semantics, and
+generic configs set `puzzle=` (plus `size=`, `parity=`, `metric=`,
+`optimalMode=` as supported). The web worker posts progress at most every
+~55 ms and handles `parse`, `plan`, `solve`, and `cancel` messages; the 3D
+cube (arbitrary N) / Square-1 views and playback use local TypeScript move
+engines for instant feedback, while the WASM core remains the solving and
+validation authority.
 
 ## Testing and benchmarks
 
 ```bash
-# C++ suites (cube model, Kociemba, algorithm tables, BLD, full pipeline presets, CLI)
+# C++ suites (cube model, Kociemba, algorithm tables, BLD, full pipeline presets,
+# puzzle registry, NxN engine, cube family, Square-1, CLI)
 ctest --test-dir build --output-on-failure
 
 # WASM smoke test
@@ -362,8 +454,14 @@ cd web && npm run test:wasm
 # Browser E2E (build first: tools/build_wasm.sh && cd web && npm run build)
 cd web && npm run test:e2e
 
-# Randomized end-to-end soak (default 2000 states; not part of default CTest)
+# Randomized end-to-end 3x3 soak (default 2000 states; not part of default CTest)
 ./build/soak_tests --states 2000
+
+# Cube-family soak: distinct random valid states per method, verified goals/final solve
+./build/cube_soak_tests --states 10000
+
+# Cube-family benchmark (native, warm solve latency/move counts)
+./build/bench_cube_family --states 200
 
 # Benchmarks (writes a markdown report using bench/scrambles.txt)
 python3 bench/bench.py --trials 20 --output bench/RESULTS.md

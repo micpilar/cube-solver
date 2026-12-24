@@ -86,7 +86,11 @@ Pyraminx V-first/1-Flip, FTO Bencisco. Square-1 Lin graduated out of beta on
 2026-12-19 after passing full coverage (deterministic 10,000-state CI soak plus
 200,000-state nightly soak per method, adversarial shapes, notation round-trip,
 invalid-state rejection, stage preconditions, CLI JSON/exit codes, WASM smoke
-and Playwright); no implemented method is flagged beta.
+and Playwright). Phase 2 graduated all 2×2×2 methods (Optimal, Ortega, LBL),
+4×4×4 Reduction, and NxN Reduction/Beginner after the same coverage; per the
+Phase 2 acceptance decision only the two Yau methods (`4x4.yau`, `nxn.yau`)
+remain beta (they carry the same soak coverage but stay flagged for now). Among
+implemented methods the only beta flags are therefore 4×4 Yau and NxN Yau.
 
 Beta policy: a method is flagged `beta` in the descriptor until it passes the
 full soak target (at least 10,000 random valid states per method with diverse
@@ -139,15 +143,28 @@ registry, so promotions require changing only the descriptor and its tests.
 - [x] Docs: README method/notation/state sections, third-party notes,
       `MULTI_PUZZLE_PLAN.md` status.
 
-### Phase 2 — Cube family (2×2, 4×4, arbitrary NxN)
-- [ ] NxN engine parameterised by size (facelet/cubie state, wide/slice moves,
-      centres/wings/triples coordinates, no hard-coded max size).
-- [ ] 2×2: Optimal face-turn metric table, Ortega, layer-by-layer; 3D view.
-- [ ] 4×4: Reduction (centres → edge pairing → 3×3), Yau beta; 3D view.
-- [ ] NxN: Reduction, Yau beta, Beginner reduction; CLI `--size N` (tested at
-      N=2,3,4,5,6,7,10+), web size input; 3D view.
-- [ ] Acceptance: move-engine perft/round-trip tests per size, random-state
-      solve verification, stage goals, CLI/WASM/Playwright, soak.
+### Phase 2 — Cube family (2×2, 4×4, arbitrary NxN)  ✔ complete (4×4 Yau / NxN Yau remain beta)
+- [x] NxN engine parameterised by size (facelet/cubie state, wide/slice moves,
+      centres/wings/triples coordinates, no hard-coded max size). Canonical
+      `6*N*N` URFDLB facelets, WCA layer notation (`Rw`, `3Rw`, `2R`,
+      `2-3Lw`, lowercase wide aliases, `x/y/z` rotations), validation of size
+      only against arithmetic limits, and 2×2/3×3 coefficient compatibility.
+- [x] 2×2: Optimal face-turn metric table (HTM/QTM, fast/proven mode), Ortega
+      (`face` → `oll` → `pbl`), layer-by-layer (`first_layer` → `oll` →
+      `pll`); 3D view. All three methods are non-beta.
+- [x] 4×4: Reduction (centres → edge pairing → 3×3, with parity/metric/optimal
+      mode options), Yau beta (five stages, parity option); 3D view.
+- [x] NxN: Reduction, Yau beta, Beginner reduction; CLI `--size N` /
+      `--size=N` plus numeric aliases (tested at N=2,3,4,5,6,7,10,11+ for
+      validation/engine/model, solve/CLI at 2,4,5,6, yau/beginner/parity
+      variants), web size input (2–1000 3D view) with dynamic state buffers;
+      3D view.
+- [x] Acceptance: move-engine perft/round-trip tests per size, random-state
+      solve verification, stage goals and preconditions, CLI/WASM/Playwright
+      coverage, deterministic 10,000-state CI soak and 200,000-state nightly
+      soak per method, benchmarks recorded in `bench/RESULTS.md`, docs updated.
+      Beta policy: only 4×4 Yau and NxN Yau remain beta; every other cube-family
+      method is non-beta with full coverage.
 
 ### Phase 3 — Small non-cubes (Skewb, Clock, Pyraminx)
 - [ ] Skewb: corner/centre state, Optimal (God's algorithm table), Sarah's

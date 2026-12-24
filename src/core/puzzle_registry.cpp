@@ -106,23 +106,23 @@ PuzzleDescriptor cube2() {
     p.id = "2x2";
     p.name = "2x2x2";
     p.aliases = {"2x2x2", "2", "pocket-cube", "222"};
-    p.implemented = false;
+    p.implemented = true;
     p.fixedSize = 2;
-    p.notation = "WCA face turns (U R F D L B) and rotations";
-    p.stateFormat = "24 facelets (8 corner stickers)";
+    p.notation = "WCA face turns (U R F D L B) and whole-cube rotations";
+    p.stateFormat = "24 facelets in URFDLB order (6 faces x 2x2 stickers)";
     p.inputModes = {"scramble", "state"};
-    p.renderer = "cube2d";
+    p.renderer = "cube3d";
     p.methods = {
-        method("optimal", "Optimal", "Shortest 2x2x2 solution in face-turn metric.", {}, false,
-               false, {st("optimal", "Optimal")}, {"optimal"}, {"metric", "optimalMode"}),
+        method("optimal", "Optimal", "Shortest 2x2x2 solution in face-turn or quarter-turn metric.",
+               {}, false, true, {st("optimal", "Optimal")}, {"optimal"}, {"metric", "optimalMode"}),
         method("ortega", "Ortega",
                "Solve one face, orient the last layer, then permute both layers.", {}, false,
-               false,
+               true,
                {st("face", "First face"), st("oll", "OLL"), st("pbl", "PBL")},
                {"face", "oll", "pbl"}, {"llPlan"}),
         method("lbl", "Layer-by-layer",
                "Build the first layer, orient the last layer, then permute the last layer.", {},
-               false, false,
+               false, true,
                {st("first_layer", "First layer"), st("oll", "Orient last layer"),
                 st("pll", "Permute last layer")},
                {"first_layer", "oll", "pll"}, {"llPlan"}),
@@ -135,25 +135,25 @@ PuzzleDescriptor cube4() {
     p.id = "4x4";
     p.name = "4x4x4";
     p.aliases = {"4x4x4", "4", "revenge", "444"};
-    p.implemented = false;
+    p.implemented = true;
     p.fixedSize = 4;
     p.notation = "WCA face turns, wide moves and inner slices (Rw, 2R, ...)";
-    p.stateFormat = "96 facelets";
+    p.stateFormat = "96 facelets in URFDLB order (6 faces x 4x4 stickers)";
     p.inputModes = {"scramble", "state"};
-    p.renderer = "cube4d";
+    p.renderer = "cube3d";
     p.methods = {
         method("reduction", "Reduction",
                "Pair centres, pair wings, then solve as a 3x3x3 with parity handling.", {},
-               false, false,
+               false, true,
                {st("centers", "Centres"), st("edge_pairing", "Edge pairing"),
                 st("three_by_three", "3x3x3 stage")},
                {"centers", "edge_pairing", "three_by_three"},
                {"parity", "metric", "optimalMode"}),
         method("yau", "Yau",
                "Build two opposite centres, cross edges, remaining centres and pair edges.", {},
-               true, false,
+               true, true,
                {st("first_centers", "First two centres"), st("cross_edges", "Cross edges"),
-                st("remaining_centers", "Last four centres"),
+                st("remaining_centers", "Remaining centres"),
                 st("edge_pairing", "Edge pairing"), st("three_by_three", "3x3x3 stage")},
                {"first_centers", "cross_edges", "remaining_centers", "edge_pairing",
                 "three_by_three"},
@@ -167,30 +167,32 @@ PuzzleDescriptor cubeN() {
     p.id = "nxn";
     p.name = "NxNxN";
     p.aliases = {"nxnxn", "big-cubes", "big", "arbitrary", "nx"};
-    p.implemented = false;
+    p.implemented = true;
     p.arbitrarySize = true;
     p.fixedSize = 0;
     p.notation = "WCA face turns, wide moves and inner slices for arbitrary N >= 2";
-    p.stateFormat = "6*N*N facelets";
+    p.stateFormat = "6*N*N facelets in URFDLB order (6 faces x NxN stickers)";
     p.inputModes = {"scramble", "state", "size"};
-    p.renderer = "cubeNd";
+    p.renderer = "cube3d";
     p.methods = {
         method("reduction", "Reduction",
                "Build centres, pair all wings, then reduce to the 3x3x3 stage.", {}, false,
-               false,
+               true,
                {st("centers", "Centres"), st("edge_pairing", "Edge pairing"),
                 st("reduce_to_3x3", "Reduced 3x3x3 stage")},
                {"centers", "edge_pairing", "reduce_to_3x3"},
                {"size", "parity", "metric", "optimalMode"}),
         method("yau", "Yau",
                "Opposite centres, cross edges, remaining centres, edge pairing, 3x3x3.", {},
-               true, false,
-               {st("centers", "Centres"), st("cross_edges", "Cross edges"),
+               true, true,
+               {st("first_centers", "First two centres"), st("cross_edges", "Cross edges"),
+                st("remaining_centers", "Remaining centres"),
                 st("edge_pairing", "Edge pairing"), st("three_by_three", "3x3x3 stage")},
-               {"centers", "cross_edges", "edge_pairing", "three_by_three"},
+               {"first_centers", "cross_edges", "remaining_centers", "edge_pairing",
+                "three_by_three"},
                {"size", "parity"}),
         method("beginner", "Beginner reduction",
-               "Layer-by-layer centre and edge pairing for any cube size.", {}, false, false,
+               "Layer-by-layer centre and edge pairing for any cube size.", {}, false, true,
                {st("centers", "Centres"), st("edge_pairing", "Edge pairing"),
                 st("three_by_three", "3x3x3 stage")},
                {"centers", "edge_pairing", "three_by_three"}, {"size"}),

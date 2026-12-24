@@ -2245,3 +2245,38 @@ body.solving .secondary-options {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------------ cube-family controls */
+
+.size-field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.size-field .option-label {
+  margin-bottom: 0;
+}
+
+.size-input {
+  width: 86px;
+  padding: 8px 10px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.size-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+#cubeOptionsArea {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+
+@media (max-width: 720px) {
+  .size-input {
+    width: 72px;
+  }
+}

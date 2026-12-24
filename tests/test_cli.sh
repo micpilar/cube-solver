@@ -339,17 +339,29 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 ps = {p['id']: p for p in d['puzzles']}
 assert set(ps) == {'3x3','2x2','4x4','nxn','sq1','skewb','clock','megaminx','pyraminx','fto'}, sorted(ps)
-assert ps['3x3']['status'] == 'implemented' and ps['sq1']['status'] == 'implemented'
-assert all(ps[k]['status'] == 'planned' and not ps[k]['implemented'] for k in ps if k not in ('3x3','sq1'))
+implemented = {'3x3','2x2','4x4','nxn','sq1'}
+assert {k for k, p in ps.items() if p['implemented']} == implemented, sorted(ps)
+assert all(ps[k]['status'] == 'planned' and not ps[k]['implemented'] for k in ps if k not in implemented)
 assert ps['nxn']['arbitrarySize'] is True
 assert ps['sq1']['renderer'] == 'sq1'
+for k in ('2x2','4x4','nxn'):
+    assert ps[k]['renderer'] == 'cube3d', (k, ps[k]['renderer'])
+assert {m['id'] for m in ps['2x2']['methods']} == {'optimal','ortega','lbl'}
+assert {m['id'] for m in ps['4x4']['methods']} == {'reduction','yau'}
+assert {m['id'] for m in ps['nxn']['methods']} == {'reduction','yau','beginner'}
+assert [s['id'] for s in ps['nxn']['methods'][1]['stages']] == ['first_centers','cross_edges','remaining_centers','edge_pairing','three_by_three']
+for k in ('2x2','4x4','nxn'):
+    for m in ps[k]['methods']:
+        assert m['implemented'] is True, (k, m['id'])
+        assert m['beta'] is (m['id'] == 'yau'), (k, m['id'], m['beta'])
 sq1m = {m['id']: m for m in ps['sq1']['methods']}
 assert set(sq1m) == {'vandenbergh','lin'}
 assert sq1m['lin']['beta'] is False and sq1m['vandenbergh']['beta'] is False
 assert sq1m['vandenbergh']['implemented'] and sq1m['lin']['implemented']
 assert [s['id'] for s in sq1m['vandenbergh']['stages']] == ['cubeshape','co','eo','cp','ep']
 assert [s['id'] for s in sq1m['lin']['stages']] == ['cubeshape','obl','pbl']
-assert ps['4x4']['methods'][1]['beta'] is True
+for k in ('skewb','clock','megaminx','pyraminx','fto'):
+    assert any(m['beta'] for m in ps[k]['methods']), k
 PY
 pass "puzzles --json registry metadata"
 
@@ -357,8 +369,11 @@ run_expect 0 "$BIN" puzzles
 grep -q 'sq1 — Square-1 \[implemented\]' "$TMP/last.out" || fail "puzzles human missing implemented sq1"
 grep -q 'lin — Lin' "$TMP/last.out" || fail "puzzles human missing Lin"
 ! grep -q 'lin (beta)' "$TMP/last.out" || fail "puzzles human still labels Lin beta"
-grep -q 'yau (beta) \[planned\]' "$TMP/last.out" || fail "puzzles human missing planned beta label"
-grep -q 'nxn — NxNxN \[planned\]' "$TMP/last.out" || fail "puzzles human missing planned nxn"
+grep -q 'yau (beta)' "$TMP/last.out" || fail "puzzles human missing beta yau label"
+grep -q 'nxn — NxNxN \[implemented\]' "$TMP/last.out" || fail "puzzles human missing implemented nxn"
+grep -q '4x4 — 4x4x4 \[implemented\]' "$TMP/last.out" || fail "puzzles human missing implemented 4x4"
+grep -q '2x2 — 2x2x2 \[implemented\]' "$TMP/last.out" || fail "puzzles human missing implemented 2x2"
+grep -q 'sarah (beta) \[planned\]' "$TMP/last.out" || fail "puzzles human missing planned beta label"
 pass "puzzles human output"
 
 run_expect 0 "$BIN" methods --puzzle sq1 --json
@@ -386,12 +401,22 @@ run_expect 0 "$BIN" methods --puzzle 999x999 --json
 python3 - "$TMP/last.out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert d['ok'] is True and d['puzzle'] == 'nxn' and d['implemented'] is False, d
-assert d['status'] == 'planned' and d['renderer'] == 'cubeNd'
+assert d['ok'] is True and d['puzzle'] == 'nxn' and d['implemented'] is True, d
+assert d['status'] == 'implemented' and d['renderer'] == 'cube3d' and d['size'] == 999, d
 ms = {m['id']: m for m in d['methods']}
 assert ms['yau']['beta'] is True and ms['reduction']['beta'] is False
+assert ms['beginner']['beta'] is False and ms['beginner']['implemented'] is True
 PY
 pass "methods --puzzle arbitrary NxN --json"
+
+run_expect 0 "$BIN" methods --puzzle 100000x100000 --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['puzzle'] == 'nxn' and d['size'] == 100000, d
+assert d['implemented'] is True and d['status'] == 'implemented', d
+PY
+pass "arbitrary NxN size not rejected for cap (methods)"
 
 run_expect 0 "$BIN" validate --puzzle sq1 "$SQ1_SCRAMBLE" --json
 python3 - "$TMP/last.out" "$SQ1_STATE" <<'PY'
@@ -615,22 +640,13 @@ assert any(e.get('kind') == 'done' and e.get('done') for e in lines)
 PY
 pass "Square-1 jsonl progress"
 
-run_expect 2 "$BIN" solve --puzzle 2x2 "R U" --json --progress none
+run_expect 2 "$BIN" solve --puzzle skewb "R U" --json --progress none
 python3 - "$TMP/last.out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d['ok'] is False and d['exitCode'] == 2 and 'not implemented yet' in d['error'], d
 PY
 pass "planned puzzle exits 2"
-
-run_expect 2 "$BIN" solve --puzzle 100000x100000 --json --progress none
-python3 - "$TMP/last.out" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d['ok'] is False and d['exitCode'] == 2 and 'not implemented yet' in d['error'], d
-assert 'size' not in d['error'].lower() and 'limit' not in d['error'].lower(), d
-PY
-pass "arbitrary NxN size not rejected for cap"
 
 run_expect 2 "$BIN" solve --puzzle nxn --size 1 "R U" --json --progress none
 grep -q 'at least 2' "$TMP/last.out" || fail "NxN size minimum message"
@@ -656,5 +672,224 @@ d = json.load(open(sys.argv[1]))
 assert d['ok'] is False and d['valid'] is False and 'canonical' in d['error'], d
 PY
 pass "3x3 non-canonical --state exit 3"
+
+# --- cube family CLI ---
+run_expect 0 "$BIN" solve --puzzle 2x2 "R U R' F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['exitCode'] == 0 and d['puzzle'] == '2x2' and d['size'] == 2, d
+assert d['method'] == 'optimal' and d['methodName'] == 'Optimal' and d['beta'] is False, d
+assert d['verified'] is True and d['solved'] is True and d['complete'] is True, d
+assert d['plan'] == ['optimal'], d
+assert len(d['stages']) == 1 and d['stages'][0]['id'] == 'optimal', d
+assert len(d['inputState']) == 24 and d['moveCount'] == len(d['solution'].split()), d
+assert d['moveCount'] == len(d['stages'][0]['moves']), d
+assert d['solution'] and d['htm'] > 0 and d['qtm'] >= d['htm'], d
+PY
+pass "2x2 optimal solve JSON"
+
+run_expect 0 "$BIN" solve --puzzle 2x2 --method ortega --stop-after oll "R U F2 R' U' F" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['verified'] is True and d['complete'] is False, d
+assert d['solved'] is False and d['stopAfter'] == 'oll', d
+assert d['plan'] == ['face', 'oll'], d
+assert [s['id'] for s in d['stages']] == ['face', 'oll'], d
+PY
+pass "2x2 Ortega stop-after oll partial"
+
+run_expect 0 "$BIN" solve --puzzle 2x2 --method lbl --single-stage first_layer "R U F2 R' U' F" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['verified'] is True and d['complete'] is False, d
+assert d['solved'] is False and d['singleStage'] == 'first_layer', d
+assert d['plan'] == ['first_layer'], d
+assert [s['id'] for s in d['stages']] == ['first_layer'], d
+PY
+pass "2x2 LBL single-stage solve"
+
+run_expect 2 "$BIN" solve --puzzle 2x2 --method ortega --single-stage pbl "R U F2 R' U' F" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'precondition' in d['error'], d
+PY
+pass "2x2 single-stage precondition exit 2"
+
+run_expect 0 "$BIN" solve --puzzle 2x2 --method optimal --metric qtm "R U2 F' R2 U" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['verified'] is True and d['solved'] is True, d
+assert d['qtm'] > d['htm'], d
+assert d['stages'][0]['qtm'] == d['qtm'], d
+PY
+pass "2x2 optimal QTM metric"
+
+run_expect 2 "$BIN" solve --puzzle 2x2 --method ortega --metric qtm "R U" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 2 and 'metric' in d['error'], d
+PY
+pass "2x2 unsupported method option rejected"
+
+run_expect 0 "$BIN" solve --puzzle 4x4 "R U 2R F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['puzzle'] == '4x4' and d['size'] == 4, d
+assert d['method'] == 'reduction' and d['beta'] is False, d
+assert d['verified'] is True and d['solved'] is True and d['complete'] is True, d
+assert d['plan'] == ['centers', 'edge_pairing', 'three_by_three'], d
+assert [s['id'] for s in d['stages']] == d['plan'], d
+assert len(d['inputState']) == 96, d
+assert d['stages'][0]['name'] == 'Centres', d
+PY
+pass "4x4 reduction solve JSON"
+
+run_expect 0 "$BIN" solve --puzzle 4x4 --method yau "R U 2R F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['method'] == 'yau' and d['beta'] is True, d
+assert d['verified'] is True and d['solved'] is True and d['complete'] is True, d
+assert d['plan'] == ['first_centers', 'cross_edges', 'remaining_centers', 'edge_pairing', 'three_by_three'], d
+PY
+pass "4x4 Yau beta solve JSON"
+
+run_expect 0 "$BIN" solve --puzzle nxn --size 5 "R U 2R F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['puzzle'] == 'nxn' and d['size'] == 5, d
+assert d['method'] == 'reduction' and d['beta'] is False, d
+assert d['verified'] is True and d['solved'] is True and d['complete'] is True, d
+assert d['plan'] == ['centers', 'edge_pairing', 'reduce_to_3x3'], d
+assert len(d['inputState']) == 150, d
+PY
+pass "nxn --size 5 reduction solve JSON"
+
+run_expect 0 "$BIN" solve --puzzle nxn --size=2 "R U R' F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['size'] == 2 and d['verified'] is True and d['solved'] is True, d
+assert d['complete'] is True and len(d['inputState']) == 24, d
+PY
+pass "nxn --size=2 delegation"
+
+run_expect 0 "$BIN" solve --puzzle 5x5 --method beginner "R U 2R F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['puzzle'] == 'nxn' and d['size'] == 5, d
+assert d['method'] == 'beginner' and d['beta'] is False, d
+assert d['plan'] == ['centers', 'edge_pairing', 'three_by_three'], d
+assert d['verified'] is True and d['solved'] is True and d['complete'] is True, d
+PY
+pass "5x5 alias beginner solve"
+
+run_expect 0 "$BIN" solve --puzzle nxn --size 5 --method yau "R U 2R F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['method'] == 'yau' and d['beta'] is True, d
+assert d['verified'] is True and d['solved'] is True, d
+assert len(d['stages']) == 5, d
+PY
+pass "nxn Yau beta solve JSON"
+
+run_expect 0 "$BIN" solve --puzzle nxn --size 6 "R U 2R F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['size'] == 6 and d['verified'] is True and d['solved'] is True, d
+assert len(d['inputState']) == 216, d
+PY
+pass "nxn --size 6 solve JSON"
+
+run_expect 4 "$BIN" solve --puzzle 4x4 --parity false "R U 2R F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 4 and 'parity handling is disabled' in d['error'], d
+PY
+pass "4x4 --parity false rejects odd wing parity"
+
+run_expect 0 "$BIN" solve --puzzle 4x4 --parity false "R U F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['verified'] is True and d['solved'] is True, d
+PY
+pass "4x4 --parity false solves even parity"
+
+run_expect 4 "$BIN" solve --puzzle nxn --size 5 --method reduction --parity false "R U 2R F2" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 4 and 'parity handling is disabled' in d['error'], d
+PY
+pass "nxn --parity false rejects odd wing parity"
+
+run_expect 3 "$BIN" solve --puzzle 2x2 --state "R U" --json --progress none
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['exitCode'] == 3 and 'canonical' in d['error'], d
+PY
+pass "2x2 non-canonical --state exit 3"
+
+run_expect 0 "$BIN" validate --puzzle 2x2 "R U R' F2" --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['valid'] is True and d['puzzle'] == '2x2' and d['size'] == 2, d
+assert len(d['state']) == 24, d
+PY
+pass "2x2 validate scramble JSON"
+
+run_expect 0 "$BIN" validate --puzzle 2x2 --state "UUUURRRRFFFFDDDDLLLLBBBB" --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['valid'] is True and d['state'] == 'UUUURRRRFFFFDDDDLLLLBBBB', d
+PY
+pass "2x2 validate solved canonical state JSON"
+
+NXN_SOLVED5="$(python3 -c "print('U'*25+'R'*25+'F'*25+'D'*25+'L'*25+'B'*25)")"
+run_expect 0 "$BIN" validate --puzzle nxn --size 5 --state "$NXN_SOLVED5" --json
+python3 - "$TMP/last.out" "$NXN_SOLVED5" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and d['valid'] is True and d['puzzle'] == 'nxn' and d['size'] == 5, d
+assert len(d['state']) == 150 and d['state'] == sys.argv[2], d
+PY
+pass "nxn validate canonical state JSON"
+
+run_expect 3 "$BIN" validate --puzzle nxn --size 5 --state "R U" --json
+python3 - "$TMP/last.out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False and d['valid'] is False and d['puzzle'] == 'nxn' and d['size'] == 5, d
+PY
+pass "nxn validate invalid state JSON"
+
+run_expect 2 "$BIN" solve --puzzle 4x4 --size 2 "R U" --json --progress none
+grep -q 'conflicts' "$TMP/last.out" || fail "4x4 conflicting size message"
+pass "4x4 conflicting size rejected"
+
+run_expect 0 "$BIN" solve --puzzle nxn --size 5 "R U 2R F2" --progress none
+grep -q 'Puzzle: NxNxN (nxn) | size: 5x5x5' "$TMP/last.out" || fail "nxn human size line"
+grep -q 'Plan: centers -> edge_pairing -> reduce_to_3x3' "$TMP/last.out" || fail "nxn human plan"
+pass "nxn human size and plan output"
+
+run_expect 0 "$BIN" solve --puzzle 4x4 --method yau "R U 2R F2" --progress none
+grep -q 'Method: Yau (beta)' "$TMP/last.out" || fail "yau human beta label"
+pass "4x4 Yau human beta label"
 
 echo "CLI tests passed ($PASS checks)."

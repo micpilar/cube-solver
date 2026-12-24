@@ -26,6 +26,10 @@ add_library(cube_core STATIC
   src/core/puzzle_registry.cpp
   src/sq1/sq1.cpp
   src/sq1/sq1_solver.cpp
+  src/nxn/nxn.cpp
+  src/nxn/nxn_model.cpp
+  src/solvers/cube2_solver.cpp
+  src/solvers/nxn_solver.cpp
   src/generated/algs_data.cpp
   src/generated/zz_f2l_data.cpp
 )
@@ -79,6 +83,21 @@ if(CUBE_BUILD_TESTS)
   target_compile_options(puzzle_tests PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME puzzle_tests COMMAND puzzle_tests)
 
+  add_executable(nxn_tests tests/test_nxn.cpp)
+  target_link_libraries(nxn_tests PRIVATE cube_core)
+  target_compile_options(nxn_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME nxn_tests COMMAND nxn_tests)
+
+  add_executable(cube_family_tests tests/test_cube_family.cpp)
+  target_link_libraries(cube_family_tests PRIVATE cube_core)
+  target_compile_options(cube_family_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME cube_family_tests COMMAND cube_family_tests)
+
+  # Deterministic cube-family soak runner; intentionally not registered with CTest.
+  add_executable(cube_soak_tests tests/test_cube_soak.cpp)
+  target_link_libraries(cube_soak_tests PRIVATE cube_core)
+  target_compile_options(cube_soak_tests PRIVATE -Wall -Wextra -Wpedantic)
+
   add_executable(sq1_tests tests/test_sq1.cpp)
   target_link_libraries(sq1_tests PRIVATE cube_core)
   target_compile_options(sq1_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -94,6 +113,10 @@ if(CUBE_BUILD_BENCH)
   add_executable(bench_native bench/bench_native.cpp)
   target_link_libraries(bench_native PRIVATE cube_core)
   target_compile_options(bench_native PRIVATE -Wall -Wextra -Wpedantic)
+
+  add_executable(bench_cube_family bench/bench_cube_family.cpp)
+  target_link_libraries(bench_cube_family PRIVATE cube_core)
+  target_compile_options(bench_cube_family PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 option(CUBE_BUILD_WASM "Build the WebAssembly module with Emscripten" OFF)

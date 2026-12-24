@@ -245,3 +245,233 @@ export function faceletToColorIndex(ch: string): number {
   const i = FACE_LETTERS.indexOf(ch as (typeof FACE_LETTERS)[number]);
   return i < 0 ? 0 : i;
 }
+
+// ---------------------------------------------------------------------------
+// Arbitrary NxN support (N >= 2). The 3x3 helpers above remain unchanged for
+// the legacy 3x3 path; these helpers mirror the C++ NxN engine's geometry and
+// layer notation for the 2x2/4x4/NxN views and playback.
+
+export interface NxnFaceletDef {
+  index: number;
+  face: FaceIndex;
+  row: number;
+  col: number;
+  cubie: Vec3;
+  normal: Vec3;
+  center: boolean;
+}
+
+interface NxnGeometry {
+  defs: NxnFaceletDef[];
+  keyToFacelet: Map<string, number>;
+}
+
+const nxnGeometryCache = new Map<number, NxnGeometry>();
+
+function nxnFaceletGeometry(n: number, face: FaceIndex, row: number, col: number): { cubie: Vec3; normal: Vec3 } {
+  const v = n - 1 - 2 * row; // same as C++ vals(r)
+  const h = n - 1 - 2 * col; // same as C++ vals(c)
+  switch (face) {
+    case 0: // U: row 0 = back, col 0 = left
+      return { cubie: [-h, n - 1, -v], normal: [0, 1, 0] };
+    case 1: // R: row 0 = top, col 0 = front
+      return { cubie: [n - 1, v, h], normal: [1, 0, 0] };
+    case 2: // F: row 0 = top, col 0 = left
+      return { cubie: [-h, v, n - 1], normal: [0, 0, 1] };
+    case 3: // D: row 0 = front, col 0 = left
+      return { cubie: [-h, -(n - 1), v], normal: [0, -1, 0] };
+    case 4: // L: row 0 = top, col 0 = back
+      return { cubie: [-(n - 1), v, -h], normal: [-1, 0, 0] };
+    default: // B: row 0 = top, col 0 = right
+      return { cubie: [h, v, -(n - 1)], normal: [0, 0, -1] };
+  }
+}
+
+export function nxnGeometry(n: number): NxnGeometry {
+  const cached = nxnGeometryCache.get(n);
+  if (cached) return cached;
+  if (!Number.isInteger(n) || n < 2) throw new Error(`Invalid cube size: ${n}`);
+  const defs: NxnFaceletDef[] = [];
+  const keyToFacelet = new Map<string, number>();
+  for (let face = 0; face < 6; face++) {
+    for (let row = 0; row < n; row++) {
+      for (let col = 0; col < n; col++) {
+        const { cubie, normal } = nxnFaceletGeometry(n, face as FaceIndex, row, col);
+        const index = face * n * n + row * n + col;
+        const center = n % 2 === 1 && row === (n - 1) / 2 && col === (n - 1) / 2;
+        defs.push({ index, face: face as FaceIndex, row, col, cubie, normal, center });
+        keyToFacelet.set(`${cubie.join(',')}|${normal.join(',')}`, index);
+      }
+    }
+  }
+  const geometry = { defs, keyToFacelet };
+  nxnGeometryCache.set(n, geometry);
+  return geometry;
+}
+
+export function nxnFaceletDefs(n: number): NxnFaceletDef[] {
+  return nxnGeometry(n).defs;
+}
+
+export function solvedCubeState(n: number): string {
+  return FACE_LETTERS.map((letter) => letter.repeat(n * n)).join('');
+}
+
+export interface NxnMoveLayer {
+  axis: 0 | 1 | 2;
+  layers: number[];
+  turns: 1 | 2 | 3;
+  angle: number;
+  depth: number;
+  width: number;
+  face: FaceIndex;
+}
+
+export interface ParsedNxnMove {
+  raw: string;
+  power: 1 | 2 | 3;
+  layer: NxnMoveLayer;
+}
+
+const FACE_SIGN: readonly number[] = [-1, -1, -1, 1, 1, 1];
+const FACE_AXIS: readonly (0 | 1 | 2)[] = [1, 0, 2, 1, 0, 2];
+const FACE_SIDE: readonly number[] = [1, 1, 1, -1, -1, -1];
+const FACE_ORDER = 'URFDLB';
+
+function rotateNxnVec(v: Vec3, axis: 0 | 1 | 2, turns: number): Vec3 {
+  return rotateVec(v, axis, turns);
+}
+
+function nxnLayerCoords(n: number, face: FaceIndex, depth: number, width: number): number[] {
+  const side = FACE_SIDE[face];
+  const layers: number[] = [];
+  for (let k = 0; k < width; k++) {
+    const coord = side > 0 ? (n - 1) - 2 * (depth - 1 + k) : -(n - 1) + 2 * (depth - 1 + k);
+    layers.push(coord);
+  }
+  return layers;
+}
+
+const nxnParsedCache = new Map<string, ParsedNxnMove>();
+
+export function parseNxnMove(token: string, n: number): ParsedNxnMove {
+  const cacheKey = `${n}|${token}`;
+  const cached = nxnParsedCache.get(cacheKey);
+  if (cached) return cached;
+  if (!Number.isInteger(n) || n < 2) throw new Error(`Invalid cube size: ${n}`);
+  const raw = token.trim().replace(/[’´]/g, "'");
+  if (!raw) throw new Error('Empty move token');
+  let rest = raw;
+  let power: 1 | 2 | 3 = 1;
+  if (rest.endsWith("2'")) {
+    power = 2;
+    rest = rest.slice(0, -2);
+  } else if (rest.endsWith('2')) {
+    power = 2;
+    rest = rest.slice(0, -1);
+  } else if (rest.endsWith("'")) {
+    power = 3;
+    rest = rest.slice(0, -1);
+  }
+
+  let face: FaceIndex;
+  let depth = 1;
+  let width = 1;
+
+  const rotMatch = /^([xyzXYZ])$/.exec(rest);
+  if (rotMatch) {
+    const l = rotMatch[1].toLowerCase();
+    face = (l === 'x' ? 1 : l === 'y' ? 0 : 2) as FaceIndex;
+    depth = 1;
+    width = n;
+  } else if (/^[MESmes]$/.test(rest)) {
+    if (n !== 3) throw new Error(`M/E/S slice notation is defined for 3x3x3 only: "${token}"`);
+    const u = rest.toUpperCase();
+    face = (u === 'M' ? 4 : u === 'E' ? 3 : 2) as FaceIndex;
+    depth = 2;
+    width = 1;
+  } else {
+    const moveMatch = /^(?:(\d+)(?:-(\d+))?)?([URFDLBurfdlb])([wW]?)$/.exec(rest);
+    if (!moveMatch) throw new Error(`Invalid move token: "${token}"`);
+    const num = moveMatch[1] ? Number(moveMatch[1]) : null;
+    const endNum = moveMatch[2] ? Number(moveMatch[2]) : null;
+    const letter = moveMatch[3];
+    const suffixW = moveMatch[4] ?? '';
+    const lower = letter === letter.toLowerCase();
+    const f = FACE_ORDER.indexOf(letter.toUpperCase());
+    if (f < 0) throw new Error(`Invalid move token: "${token}"`);
+    face = f as FaceIndex;
+    const hasW = suffixW.length > 0;
+    if (num !== null) {
+      if (endNum !== null) {
+        if (!(hasW || lower)) throw new Error(`Layer ranges require a wide suffix: "${token}"`);
+        if (endNum < num) throw new Error(`Invalid layer range: "${token}"`);
+        depth = num;
+        width = endNum - num + 1;
+      } else if (hasW || lower) {
+        depth = 1;
+        width = num;
+      } else {
+        depth = num;
+        width = 1;
+      }
+    } else if (hasW || lower) {
+      depth = 1;
+      width = 2;
+    }
+    if (depth < 1 || width < 1 || depth > n || width > n || depth + width - 1 > n) {
+      throw new Error(`Move layer is out of range for cube size ${n}: "${token}"`);
+    }
+  }
+
+  const baseTurns = FACE_SIGN[face] < 0 ? 3 : 1;
+  const turns = ((((baseTurns * power - 1) % 4) + 4) % 4) + 1;
+  const axis = FACE_AXIS[face];
+  const angle = turns === 1 ? Math.PI / 2 : turns === 2 ? Math.PI : -Math.PI / 2;
+  const layers = nxnLayerCoords(n, face, depth, width);
+  const parsed: ParsedNxnMove = {
+    raw,
+    power,
+    layer: { axis, layers, turns: turns as 1 | 2 | 3, angle, depth, width, face },
+  };
+  nxnParsedCache.set(cacheKey, parsed);
+  return parsed;
+}
+
+export function applyNxnMove(facelets: string, token: string, n: number): string {
+  const { layer } = parseNxnMove(token, n);
+  const { defs, keyToFacelet } = nxnGeometry(n);
+  const out = facelets.split('');
+  if (out.length !== defs.length) throw new Error(`Expected ${defs.length} facelets for ${n}x${n}x${n}, got ${out.length}`);
+  for (const def of defs) {
+    if (!layer.layers.includes(def.cubie[layer.axis])) continue;
+    const newCubie = rotateNxnVec(def.cubie, layer.axis, layer.turns);
+    const newNormal = rotateNxnVec(def.normal, layer.axis, layer.turns);
+    const dst = keyToFacelet.get(`${newCubie.join(',')}|${newNormal.join(',')}`);
+    if (dst === undefined) throw new Error('Internal NxN facelet rotation error');
+    out[dst] = facelets[def.index];
+  }
+  return out.join('');
+}
+
+export function applyNxnTokens(facelets: string, tokens: readonly string[], n: number): string {
+  let s = facelets;
+  for (const t of tokens) s = applyNxnMove(s, t, n);
+  return s;
+}
+
+export function parseNxnAlgString(alg: string): string[] {
+  const cleaned = alg
+    .replace(/[()[\],;]/g, ' ')
+    .replace(/[’´]/g, "'")
+    .trim();
+  if (!cleaned) return [];
+  return cleaned.split(/\s+/).filter(Boolean);
+}
+
+export function invertNxnToken(token: string): string {
+  const t = token.trim();
+  if (t.endsWith("'")) return t.slice(0, -1);
+  if (t.endsWith('2')) return t;
+  return `${t}'`;
+}

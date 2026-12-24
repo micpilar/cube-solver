@@ -36,6 +36,7 @@ struct ActiveSession {
     PuzzleRunConfig genericCfg;
     PuzzlePlanInfo genericPlan;
     std::string puzzleId;
+    PuzzleResolution resolution;
 };
 
 std::vector<std::unique_ptr<ActiveSession>> g_sessions;
@@ -269,6 +270,29 @@ bool parseGenericConfig(const std::vector<std::pair<std::string, std::string>>& 
                 return false;
             }
             cfg.options["metric"] = low;
+        } else if (key == "optimalmode" || key == "mode") {
+            std::string low = lowerCopy(val);
+            if (low == "fast" || low == "first") cfg.options["optimalMode"] = "fast";
+            else if (low == "optimal" || low == "proven" || low == "proven-optimal" ||
+                     low == "proof")
+                cfg.options["optimalMode"] = "optimal";
+            else {
+                err = "unknown optimal mode '" + val + "' (use fast or optimal)";
+                return false;
+            }
+        } else if (key == "parity") {
+            bool b = false;
+            if (!parseBool(val, b)) {
+                err = "invalid boolean for parity";
+                return false;
+            }
+            cfg.options["parity"] = b ? "true" : "false";
+        } else if (key == "llplan" || key == "ll") {
+            if (trimCopy(val).empty()) {
+                err = "llPlan must not be empty";
+                return false;
+            }
+            cfg.options["llPlan"] = val;
         } else {
             err = "unknown config key '" + key + "' for " + pd.name;
             return false;
@@ -357,7 +381,7 @@ CS_EXPORT const char* cs_plan_json(const char* configText) {
             return g_tmp.c_str();
         }
         PuzzlePlanInfo gplan;
-        if (!buildPuzzlePlan(pres.descriptor->id, gcfg, gplan, &err)) {
+        if (!buildPuzzlePlan(pres, gcfg, gplan, &err)) {
             g_tmp = std::string("{\"ok\":false,\"error\":") + jsonString(err) + "}";
             return g_tmp.c_str();
         }
@@ -469,6 +493,72 @@ CS_EXPORT int cs_parse_puzzle_scramble(const char* puzzle, const char* text, cha
     return 1;
 }
 
+// Resolution-aware variant of cs_parse_puzzle_scramble: `size` is 0 when the
+// puzzle name/alias already carries the size (e.g. 5x5) or the puzzle is
+// fixed-size; nxn accepts any explicit N >= 2.
+CS_EXPORT int cs_parse_puzzle_scramble_size(const char* puzzle, int size, const char* text,
+                                            char* outState, int outCap, char* err, int errCap) {
+    std::string pid = puzzle ? trimCopy(puzzle) : std::string();
+    if (pid.empty()) pid = "3x3";
+    if (size < 0) {
+        std::string msg = "cube size must be at least 2";
+        g_lastError = msg;
+        setError(err, errCap, msg);
+        return 0;
+    }
+    PuzzleResolution res;
+    std::string rerr;
+    if (!resolvePuzzle(pid, static_cast<uint64_t>(size), res, &rerr)) {
+        g_lastError = rerr;
+        setError(err, errCap, rerr);
+        return 0;
+    }
+    std::string raw = text ? std::string(text) : std::string();
+    std::string canonical, perr;
+    if (!parsePuzzleInput(res, raw, true, canonical, &perr, nullptr)) {
+        g_lastError = perr;
+        setError(err, errCap, perr);
+        return 0;
+    }
+    if (!copyResult(outState, outCap, canonical, err, errCap)) {
+        g_lastError = "output buffer too small";
+        return 0;
+    }
+    return 1;
+}
+
+// Resolution-aware variant of cs_random_scramble. `size` follows the same
+// convention as cs_parse_puzzle_scramble_size.
+CS_EXPORT int cs_random_scramble_size(const char* puzzle, int size, int length, char* out,
+                                      int outCap, char* err, int errCap) {
+    std::string pid = puzzle ? trimCopy(puzzle) : std::string();
+    if (pid.empty()) pid = "3x3";
+    if (size < 0) {
+        std::string msg = "cube size must be at least 2";
+        g_lastError = msg;
+        setError(err, errCap, msg);
+        return 0;
+    }
+    PuzzleResolution res;
+    std::string rerr;
+    if (!resolvePuzzle(pid, static_cast<uint64_t>(size), res, &rerr)) {
+        g_lastError = rerr;
+        setError(err, errCap, rerr);
+        return 0;
+    }
+    std::string scramble, perr;
+    if (!randomPuzzleScramble(res, length, scramble, &perr)) {
+        g_lastError = perr;
+        setError(err, errCap, perr);
+        return 0;
+    }
+    if (!copyResult(out, outCap, scramble, err, errCap)) {
+        g_lastError = "output buffer too small";
+        return 0;
+    }
+    return 1;
+}
+
 // Generates a random scramble in the puzzle's notation.
 CS_EXPORT int cs_random_scramble(const char* puzzle, int length, char* out, int outCap,
                                  char* err, int errCap) {
@@ -525,14 +615,15 @@ CS_EXPORT int cs_start(const char* facelets, const char* configText) {
         std::string canonical;
         std::string perr;
         std::string raw = facelets ? std::string(facelets) : std::string();
-        if (!parsePuzzleInput(pres.descriptor->id, raw, false, canonical, &perr, nullptr)) {
+        if (!parsePuzzleInput(pres, raw, false, canonical, &perr, nullptr)) {
             g_lastError = perr;
             return 0;
         }
         slot->cube3 = false;
         slot->puzzleId = pres.descriptor->id;
+        slot->resolution = pres;
         slot->genericCfg = gcfg;
-        slot->generic = createPuzzleSession(pres.descriptor->id, &perr);
+        slot->generic = createPuzzleSession(pres, &perr);
         if (!slot->generic) {
             g_lastError = perr;
             return 0;
@@ -650,7 +741,8 @@ CS_EXPORT const char* cs_result_json(int handle) {
             err = &errMsg;
             code = 4;
         }
-        g_tmp = puzzleResultToJson(s.result(), a->genericPlan, a->genericCfg, a->puzzleId, err, code);
+        g_tmp = puzzleResultToJson(s.result(), a->genericPlan, a->genericCfg, a->resolution, err,
+                                   code);
     }
     return g_tmp.c_str();
 }

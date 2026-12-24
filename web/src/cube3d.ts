@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  FACELET_DEFS,
   FACE_COLORS,
   faceletToColorIndex,
-  parseMove,
+  nxnFaceletDefs,
+  parseNxnMove,
+  solvedCubeState,
   type Vec3,
 } from './cubeMoves';
 import type { PuzzleView } from './puzzleView';
@@ -67,7 +68,10 @@ export class Cube3D implements PuzzleView {
   private cubieByPos = new Map<string, Cubie>();
   private stickerMeshes: THREE.Mesh[] = [];
   private stickerMaterials: THREE.MeshStandardMaterial[] = [];
+  private buildGeometries: THREE.BufferGeometry[] = [];
+  private buildMaterials: THREE.Material[] = [];
   private raycaster = new THREE.Raycaster();
+  private size = 3;
   private facelets = '';
   private paintMode = false;
   private paintColor = 'U';
@@ -77,9 +81,10 @@ export class Cube3D implements PuzzleView {
   private resizeObserver: ResizeObserver;
   private pointerDown: { x: number; y: number; id: number } | null = null;
 
-  constructor(container: HTMLElement, callbacks: Cube3DCallbacks = {}) {
+  constructor(container: HTMLElement, callbacks: Cube3DCallbacks = {}, size = 3) {
     this.container = container;
     this.callbacks = callbacks;
+    this.size = Number.isInteger(size) && size >= 2 ? size : 3;
     this.scene = new THREE.Scene();
     // Display the cube with white (U) on the bottom by default. Rotating the
     // whole cube root keeps animation groups and raycasting in cube space.
@@ -98,7 +103,7 @@ export class Cube3D implements PuzzleView {
     this.renderer.setSize(w, h, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.className = 'cube-canvas';
-    this.renderer.domElement.setAttribute('aria-label', 'Interactive 3D Rubik\'s cube');
+    this.renderer.domElement.setAttribute('aria-label', `Interactive 3D Rubik's cube`);
     container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -124,6 +129,8 @@ export class Cube3D implements PuzzleView {
     this.scene.add(rim);
 
     this.buildCube();
+    this.facelets = solvedCubeState(this.size);
+    this.setFacelets(this.facelets);
     this.fitCamera(false);
 
     this.resizeObserver = new ResizeObserver(() => this.onResize());
@@ -135,23 +142,47 @@ export class Cube3D implements PuzzleView {
     this.loop();
   }
 
+  private clearCube(): void {
+    this.cancelAnimation();
+    this.cubeRoot.clear();
+    for (const geo of this.buildGeometries) geo.dispose();
+    for (const mat of this.buildMaterials) mat.dispose();
+    this.buildGeometries = [];
+    this.buildMaterials = [];
+    this.cubies = [];
+    this.cubieByPos.clear();
+    this.stickerMeshes = [];
+    this.stickerMaterials = [];
+  }
+
   private buildCube(): void {
+    const n = this.size;
+    const half = (n - 1) / 2;
+    this.cubeRoot.scale.setScalar(3 / n);
+    this.renderer.domElement.setAttribute(
+      'aria-label',
+      n === 3 ? "Interactive 3D Rubik's cube" : `Interactive 3D ${n}x${n}x${n} cube`,
+    );
+
     const bodyGeo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0x10131b,
       roughness: 0.5,
       metalness: 0.1,
     });
-    const stickerGeo = roundedSquareGeometry(0.8, 0.11);
-    const bodyHalf = 0.475;
+    const stickerGeo = roundedSquareGeometry(0.8, n <= 3 ? 0.11 : n <= 5 ? 0.08 : 0.05);
+    this.buildGeometries.push(bodyGeo, stickerGeo);
+    this.buildMaterials.push(bodyMat);
     const stickerOffset = 0.493;
 
-    for (let x = -1; x <= 1; x++) {
-      for (let y = -1; y <= 1; y++) {
-        for (let z = -1; z <= 1; z++) {
-          if (x === 0 && y === 0 && z === 0) continue;
+    // Model cubies on the integer grid used by the NxN engine (step 2) and
+    // render at half scale so adjacent cubies are one world unit apart.
+    for (let x = -(n - 1); x <= n - 1; x += 2) {
+      for (let y = -(n - 1); y <= n - 1; y += 2) {
+        for (let z = -(n - 1); z <= n - 1; z += 2) {
+          if (Math.abs(x) !== n - 1 && Math.abs(y) !== n - 1 && Math.abs(z) !== n - 1) continue;
           const group = new THREE.Group();
-          group.position.set(x, y, z);
+          group.position.set(x / 2, y / 2, z / 2);
           const box = new THREE.Mesh(bodyGeo, bodyMat);
           group.add(box);
           const cubie: Cubie = { obj: group, home: [x, y, z] };
@@ -162,7 +193,7 @@ export class Cube3D implements PuzzleView {
       }
     }
 
-    for (const def of FACELET_DEFS) {
+    for (const def of nxnFaceletDefs(n)) {
       const cubie = this.cubieByPos.get(def.cubie.join(','));
       if (!cubie) continue;
       const mat = new THREE.MeshStandardMaterial({
@@ -171,6 +202,7 @@ export class Cube3D implements PuzzleView {
         metalness: 0.02,
         side: THREE.FrontSide,
       });
+      this.buildMaterials.push(mat);
       const mesh = new THREE.Mesh(stickerGeo, mat);
       mesh.position.set(def.normal[0] * stickerOffset, def.normal[1] * stickerOffset, def.normal[2] * stickerOffset);
       rotatePlaneToNormal(mesh, def.normal);
@@ -179,6 +211,16 @@ export class Cube3D implements PuzzleView {
       this.stickerMeshes[def.index] = mesh;
       this.stickerMaterials[def.index] = mat;
     }
+    void half;
+  }
+
+  setSize(size: number): void {
+    if (!Number.isInteger(size) || size < 2 || size === this.size) return;
+    this.clearCube();
+    this.size = size;
+    this.buildCube();
+    this.facelets = solvedCubeState(size);
+    this.setFacelets(this.facelets);
   }
 
   setState(state: string): void {
@@ -191,7 +233,7 @@ export class Cube3D implements PuzzleView {
 
   setFacelets(facelets: string): void {
     this.facelets = facelets;
-    for (let i = 0; i < 54; i++) {
+    for (let i = 0; i < this.stickerMaterials.length; i++) {
       const mat = this.stickerMaterials[i];
       if (!mat) continue;
       const ci = faceletToColorIndex(facelets[i] ?? 'U');
@@ -221,7 +263,7 @@ export class Cube3D implements PuzzleView {
     if (this.activeAnimation) {
       return Promise.reject(new Error('A cube move animation is already running'));
     }
-    const parsed = parseMove(token);
+    const parsed = parseNxnMove(token, this.size);
     const layer = parsed.layer;
     const group = new THREE.Group();
     this.cubeRoot.add(group);
@@ -251,7 +293,7 @@ export class Cube3D implements PuzzleView {
     if (!anim) return;
     for (const cubie of anim.cubies) {
       this.cubeRoot.add(cubie.obj);
-      cubie.obj.position.set(cubie.home[0], cubie.home[1], cubie.home[2]);
+      cubie.obj.position.set(cubie.home[0] / 2, cubie.home[1] / 2, cubie.home[2] / 2);
       cubie.obj.rotation.set(0, 0, 0);
       cubie.obj.scale.set(1, 1, 1);
     }
@@ -265,7 +307,6 @@ export class Cube3D implements PuzzleView {
     if (this.activeAnimation) this.finishAnimation();
   }
 
-  /** Briefly flashes the cube to indicate invalid input? Kept simple: no-op hook. */
   private setGroupAngle(group: THREE.Group, axis: 0 | 1 | 2, angle: number): void {
     group.rotation.set(0, 0, 0);
     if (axis === 0) group.rotation.x = angle;
@@ -353,6 +394,7 @@ export class Cube3D implements PuzzleView {
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
+    this.clearCube();
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

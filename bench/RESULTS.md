@@ -89,3 +89,34 @@ Native runs in-process via `build/bench_native`; WASM runs in-module via `bench/
   stage breakdown, playback, cleared beta badges and per-puzzle state preservation.
 - Adversarial shapes: 121 unique fixtures (120 non-cubic, including cut-jammed
   and single-twist states), solved and replayed by both Vandenbergh and Lin.
+
+## Multi-puzzle Phase 2 — Cube family (2026-12-24)
+
+- Host/toolchain: same as above; single-threaded WASM build 1.1 MB
+  (`web/public/wasm/cube_solver.wasm`, 13 KB JS glue).
+- Helper: `./build/bench_cube_family --states 200` generates distinct random
+  valid states directly with layer moves (no scramble parsing), warms tables
+  first, solves and replays each state, and prints warm latency percentiles.
+- 2×2 optimal mixes HTM/QTM 100/100; NxN reduction/Yau/beginner cycle sizes
+  3/4/5 (67/67/66 states each).
+
+| Preset | Warmup | Avg ms | Median ms | p95 ms | Avg moves | Max moves |
+|---|---:|---:|---:|---:|---:|---:|
+| 2x2 optimal (HTM/QTM) | 812 ms / 2 | 0.006 | 0.005 | 0.007 | 7.9 | 12 |
+| 2x2 ortega | 649 ms / 2 | 0.010 | 0.010 | 0.012 | 17.6 | 23 |
+| 2x2 lbl | 678 ms / 2 | 0.010 | 0.010 | 0.013 | 17.1 | 26 |
+| 4x4 reduction | 68.4 ms / 2 | 0.589 | 0.555 | 0.856 | 455.9 | 524 |
+| 4x4 yau (beta) | 1.81 ms / 2 | 0.553 | 0.532 | 0.775 | 452.3 | 521 |
+| nxn reduction (sizes 3/4/5) | 12.2 ms / 6 | 0.592 | 0.536 | 0.976 | 379.3 | 781 |
+| nxn yau (beta, sizes 3/4/5) | 3.98 ms / 6 | 0.709 | 0.581 | 1.182 | 377.1 | 741 |
+| nxn beginner (sizes 3/4/5) | 3.19 ms / 6 | 0.568 | 0.527 | 0.916 | 386.6 | 777 |
+
+
+- Deterministic soak (`./build/cube_soak_tests --states 10000`, fixed seed
+  `104375236039220`): 80,000 verified distinct states (10,000 per method,
+  alternating 2×2 HTM/QTM; NxN sizes 3/4/5), 0 failures, 40.1 s single-threaded
+  wall including state generation and replay. Per-state solve+verify timings:
+  2×2 optimal 0.006 ms (max 13 moves), Ortega 0.010 ms (23), LBL 0.010 ms (27),
+  4×4 reduction 0.547 ms (583), 4×4 Yau 0.565 ms (555), NxN reduction 0.598 ms
+  (808), NxN Yau 0.703 ms (768), NxN beginner 0.598 ms (784). The nightly
+  workflow runs the same seed with `--states 200000` (estimated ~13 minutes).

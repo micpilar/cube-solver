@@ -4,8 +4,12 @@ import {
   FACELET_DEFS,
   SOLVED_FACELETS,
   applyMove,
+  applyNxnMove,
+  nxnFaceletDefs,
   parseAlgString,
+  parseNxnAlgString,
   setFaceletColor,
+  solvedCubeState,
 } from './cubeMoves';
 import type { PuzzleView } from './puzzleView';
 import { applySq1Token, parseSq1Alg, SOLVED_SQ1_STATE } from './sq1Moves';
@@ -185,7 +189,12 @@ interface PuzzleUiSnapshot {
   stopAfter: string;
   inputRowInfo: InputRowInfo;
   validity: Validity;
+  size?: number;
+  parity: boolean;
 }
+
+const NXN_DEFAULT_SIZE = 5;
+const MAX_WEB_CUBE_SIZE = 1000;
 
 let view: PuzzleView;
 let worker: Worker;
@@ -211,7 +220,10 @@ const state = {
   stopAfter: '',
   singleStage: '',
   bldM2Edges: true,
+  parity: true,
 };
+
+let nxnSize = NXN_DEFAULT_SIZE;
 
 const puzzleUiSnapshots = new Map<string, PuzzleUiSnapshot>();
 
@@ -225,6 +237,23 @@ function defaultPuzzleSnapshot(puzzleId: string): PuzzleUiSnapshot {
       stopAfter: '',
       inputRowInfo: { text: 'Solved Square-1 — ready as input', kind: 'solved', meta: '' },
       validity: { state: 'valid' },
+      parity: true,
+    };
+  }
+  const desc = puzzleDescriptor(puzzleId);
+  if (puzzleId === '2x2' || puzzleId === '4x4' || puzzleId === 'nxn') {
+    const size = puzzleId === 'nxn' ? NXN_DEFAULT_SIZE : desc?.fixedSize ?? (puzzleId === '2x2' ? 2 : 4);
+    const method = desc?.methods.find((m) => m.implemented)?.id ?? desc?.methods[0]?.id ?? 'optimal';
+    return {
+      method,
+      inputState: solvedCubeState(size),
+      scrambleText: '',
+      singleStage: '',
+      stopAfter: '',
+      inputRowInfo: { text: 'Solved cube — ready as input', kind: 'solved', meta: '' },
+      validity: { state: 'valid' },
+      size,
+      parity: true,
     };
   }
   return {
@@ -235,6 +264,7 @@ function defaultPuzzleSnapshot(puzzleId: string): PuzzleUiSnapshot {
     stopAfter: '',
     inputRowInfo: { text: 'Solved cube — ready as input', kind: 'solved', meta: '' },
     validity: { state: 'valid' },
+    parity: true,
   };
 }
 
@@ -257,6 +287,7 @@ let latestPlanRequestId = 0;
 
 let solveInputState = SOLVED_FACELETS;
 let solvePuzzleId = '3x3';
+let solveSize = 3;
 let isSolving = false;
 let solveStartPerf = 0;
 let elapsedTimerId: number | null = null;
@@ -269,6 +300,7 @@ let currentResult: SolveResult | null = null;
 let playbackMoves: string[] = [];
 let playbackStageRanges: PlaybackStageRange[] = [];
 let playbackPuzzleId = '3x3';
+let playbackSize = 3;
 let playbackIndex = 0;
 let playbackPlaying = false;
 let playbackRunToken = 0;
@@ -316,8 +348,35 @@ function currentMethodDescriptor(id = state.method): PuzzleMethodDescriptor | nu
   return currentMethodDescriptors().find((m) => m.id === id) ?? null;
 }
 
-function solvedStateForPuzzle(puzzleId: string): string {
-  return puzzleId === 'sq1' ? SOLVED_SQ1_STATE : SOLVED_FACELETS;
+function isCubeFamilyPuzzle(puzzleId = currentPuzzleId): boolean {
+  return puzzleId === '2x2' || puzzleId === '4x4' || puzzleId === 'nxn';
+}
+
+function isCube3DPuzzle(puzzleId = currentPuzzleId): boolean {
+  const desc = puzzleDescriptor(puzzleId);
+  if (desc) return desc.implemented && (desc.renderer === 'cube3d' || puzzleId === '3x3');
+  return puzzleId !== 'sq1';
+}
+
+function currentPuzzleSize(puzzleId = currentPuzzleId): number {
+  if (puzzleId === 'nxn') return nxnSize;
+  const desc = puzzleDescriptor(puzzleId);
+  if (desc?.fixedSize) return desc.fixedSize;
+  if (puzzleId === '3x3') return 3;
+  return 0;
+}
+
+function cubeFaceletCount(puzzleId = currentPuzzleId, size?: number): number {
+  if (puzzleId === 'sq1') return 25;
+  const n = size ?? currentPuzzleSize(puzzleId);
+  return n >= 2 ? 6 * n * n : 54;
+}
+
+function solvedStateForPuzzle(puzzleId = currentPuzzleId, sizeArg?: number): string {
+  if (puzzleId === 'sq1') return SOLVED_SQ1_STATE;
+  if (puzzleId === '3x3') return SOLVED_FACELETS;
+  const size = sizeArg ?? currentPuzzleSize(puzzleId);
+  return solvedCubeState(size >= 2 ? size : 3);
 }
 
 function solvedStatusText(puzzleId: string): string {
@@ -325,11 +384,17 @@ function solvedStatusText(puzzleId: string): string {
 }
 
 function parsePuzzleAlg(puzzleId: string, alg: string): string[] {
-  return puzzleId === 'sq1' ? parseSq1Alg(alg) : parseAlgString(alg);
+  if (puzzleId === 'sq1') return parseSq1Alg(alg);
+  if (isCubeFamilyPuzzle(puzzleId)) return parseNxnAlgString(alg);
+  return parseAlgString(alg);
 }
 
-function applyPuzzleToken(puzzleId: string, stateText: string, token: string): string {
-  return puzzleId === 'sq1' ? applySq1Token(stateText, token) : applyMove(stateText, token);
+function applyPuzzleToken(puzzleId: string, stateText: string, token: string, sizeArg?: number): string {
+  if (puzzleId === 'sq1') return applySq1Token(stateText, token);
+  if (isCubeFamilyPuzzle(puzzleId)) {
+    return applyNxnMove(stateText, token, sizeArg ?? currentPuzzleSize(puzzleId));
+  }
+  return applyMove(stateText, token);
 }
 
 function puzzleTokenCount(puzzleId: string, text: string): number {
@@ -341,7 +406,20 @@ function puzzleTokenCount(puzzleId: string, text: string): number {
       return 0;
     }
   }
+  if (isCubeFamilyPuzzle(puzzleId)) {
+    try {
+      return parseNxnAlgString(text).length;
+    } catch {
+      return 0;
+    }
+  }
   return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function puzzleContextMatches(puzzleId: string, size: number): boolean {
+  if (currentPuzzleId !== puzzleId) return false;
+  if (puzzleId === 'nxn' && nxnSize !== size) return false;
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +443,8 @@ function getConfig(): SolveConfig {
     stopAfter: state.singleStage ? '' : state.stopAfter,
     singleStage: state.singleStage,
     bldM2Edges: state.bldM2Edges,
+    parity: state.parity,
+    size: currentPuzzleId === 'nxn' ? nxnSize : undefined,
     timeLimitMs: 0,
     nodeLimit: 0,
   };
@@ -401,6 +481,7 @@ function parseWithWorker(
   kind: 'scramble' | 'facelets',
   text: string,
   puzzle = currentPuzzleId,
+  size = currentPuzzleSize(puzzle),
 ): Promise<ParseResponse> {
   return new Promise((resolve) => {
     if (!engineReady || !worker) {
@@ -409,11 +490,14 @@ function parseWithWorker(
     }
     const requestId = ++parseSeq;
     pendingParse.set(requestId, resolve);
-    worker.postMessage({ type: 'parse', requestId, kind, text, puzzle });
+    worker.postMessage({ type: 'parse', requestId, kind, text, puzzle, size });
   });
 }
 
-function randomScrambleWithWorker(puzzle = currentPuzzleId): Promise<RandomScrambleResponse> {
+function randomScrambleWithWorker(
+  puzzle = currentPuzzleId,
+  size = currentPuzzleSize(puzzle),
+): Promise<RandomScrambleResponse> {
   return new Promise((resolve) => {
     if (!engineReady || !worker) {
       resolve({ ok: false, error: 'Engine is still loading' });
@@ -421,7 +505,7 @@ function randomScrambleWithWorker(puzzle = currentPuzzleId): Promise<RandomScram
     }
     const requestId = ++randomSeq;
     pendingRandom.set(requestId, resolve);
-    worker.postMessage({ type: 'random', requestId, puzzle, length: 0 });
+    worker.postMessage({ type: 'random', requestId, puzzle, length: 0, size });
   });
 }
 
@@ -603,17 +687,24 @@ function applyPuzzleChrome(): void {
   const desc = currentPuzzleDescriptor();
   const is3 = isThreeByThree();
   const isSq1 = currentPuzzleId === 'sq1';
+  const cubeFamily = isCubeFamilyPuzzle();
+  const size = currentPuzzleSize();
+  const facelets = cubeFaceletCount();
   byId<HTMLHeadingElement>('cubeHeading').textContent = isSq1
     ? 'Interactive Square-1'
     : is3
       ? 'Interactive cube'
-      : desc?.name ?? 'Interactive puzzle';
-  byId<HTMLSpanElement>('stateInputLabel').textContent = is3 ? 'Facelet input' : 'State input';
+      : `Interactive ${desc?.name ?? 'cube'}`;
+  byId<HTMLSpanElement>('stateInputLabel').textContent = is3
+    ? 'Facelet input'
+    : isSq1
+      ? 'State input'
+      : 'Facelet / state input';
   byId<HTMLSpanElement>('stateInputHint').textContent = is3
     ? '54 characters · secondary input'
     : isSq1
       ? '25 characters · canonical state'
-      : 'secondary input';
+      : `${facelets} characters · canonical state`;
   byId<HTMLButtonElement>('applyFaceletBtn').textContent = is3 ? 'Apply facelets' : 'Apply state';
   const ta = byId<HTMLTextAreaElement>('faceletInput');
   ta.setAttribute('aria-label', is3 ? 'Facelet string' : 'Canonical state string');
@@ -621,23 +712,32 @@ function applyPuzzleChrome(): void {
     ? 'Order: 9 stickers each of U, R, F, D, L, B (row-major from the standard net). Centre stickers stay fixed.'
     : isSq1
       ? '24 lowercase hex slot digits (top 0–11, bottom 12–23) followed by slice bit 1 (solved slice) or 0 (flipped). Scramble or canonical state input is accepted.'
-      : desc?.stateFormat ?? 'Canonical state input.';
+      : cubeFamily
+        ? `Canonical state: ${facelets} stickers in URFDLB order — ${size}×${size} stickers per face, row-major. Wide and inner-slice notation (Rw, 2R, 3-4Rw) is accepted in the scramble field.`
+        : desc?.stateFormat ?? 'Canonical state input.';
   const scramble = byId<HTMLInputElement>('scrambleInput');
   scramble.placeholder = isSq1
     ? 'e.g. (-2,-1)/(3,0)/(-4,-3)/'
     : is3
       ? "e.g. R U R' U' F2 L D B' R2 U2"
-      : desc?.notation ?? 'Scramble';
+      : cubeFamily
+        ? size === 2
+          ? "e.g. R U R' U' F2 L D B'"
+          : "e.g. R U Rw' 2R F2"
+        : desc?.notation ?? 'Scramble';
   scramble.setAttribute('aria-label', is3 ? '3x3x3 scramble' : 'Puzzle scramble or state');
   const paintBtn = byId<HTMLButtonElement>('paintToggleBtn');
-  paintBtn.classList.toggle('hidden', !is3);
-  byId<HTMLDivElement>('paintPalette').classList.toggle('hidden', !is3 || !paintModeActive);
-  byId<HTMLDivElement>('paintHint').classList.toggle('hidden', !is3 || !paintModeActive);
+  const canPaint = is3 || (cubeFamily && Boolean(desc?.implemented));
+  paintBtn.classList.toggle('hidden', !canPaint);
+  byId<HTMLDivElement>('paintPalette').classList.toggle('hidden', !canPaint || !paintModeActive);
+  byId<HTMLDivElement>('paintHint').classList.toggle('hidden', !canPaint || !paintModeActive);
   byId<HTMLButtonElement>('randomScrambleBtn').title = isSq1
     ? 'Generate a random Square-1 scramble'
     : is3
       ? 'Generate a random 3x3 scramble'
-      : 'Generate a random scramble';
+      : cubeFamily
+        ? `Generate a random ${size}x${size}x${size} scramble`
+        : 'Generate a random scramble';
   byId<HTMLElement>('resultEmptyTitle').textContent = is3
     ? 'Your verified 3×3×3 solution will appear here.'
     : `Your verified ${desc?.name ?? 'puzzle'} solution will appear here.`;
@@ -674,8 +774,18 @@ function applyPuzzleChrome(): void {
     planned.textContent = '';
     planned.classList.add('hidden');
   }
-}
 
+  const sizeField = byId<HTMLDivElement>('sizeField');
+  const showSize = Boolean(desc?.arbitrarySize);
+  sizeField.classList.toggle('hidden', !showSize);
+  if (showSize) {
+    const sizeInput = byId<HTMLInputElement>('cubeSizeInput');
+    if (document.activeElement !== sizeInput || isSolving) sizeInput.value = String(nxnSize);
+    sizeInput.disabled = isSolving;
+  } else {
+    byId<HTMLSpanElement>('sizeError').classList.add('hidden');
+  }
+}
 function saveCurrentPuzzleUi(): void {
   const pending = inputValidity.state === 'pending';
   puzzleUiSnapshots.set(currentPuzzleId, {
@@ -688,6 +798,8 @@ function saveCurrentPuzzleUi(): void {
       ? { text: 'Painted state — valid cube', kind: 'custom', meta: 'painted' }
       : { ...inputRowInfo },
     validity: pending ? { state: 'valid' } : inputValidity,
+    size: currentPuzzleId === 'nxn' ? nxnSize : undefined,
+    parity: state.parity,
   });
 }
 
@@ -709,9 +821,17 @@ function onPuzzleSelectChange(): void {
 
 function createViewForPuzzle(puzzleId: string, container: HTMLElement): PuzzleView {
   if (puzzleId === 'sq1') return new Square1View(container);
-  return new Cube3D(container, {
-    onStickerClick: (index) => handleStickerPaint(index),
-  });
+  const size =
+    puzzleId === 'nxn'
+      ? nxnSize
+      : puzzleDescriptor(puzzleId)?.fixedSize ?? (puzzleId === '3x3' ? 3 : 3);
+  return new Cube3D(
+    container,
+    {
+      onStickerClick: (index) => handleStickerPaint(index),
+    },
+    size,
+  );
 }
 
 function switchPuzzle(puzzleId: string): void {
@@ -727,9 +847,11 @@ function switchPuzzle(puzzleId: string): void {
   }
   const snapshot = puzzleUiSnapshots.get(puzzleId)!;
   currentPuzzleId = puzzleId;
+  if (puzzleId === 'nxn') nxnSize = snapshot.size ?? NXN_DEFAULT_SIZE;
   state.method = snapshot.method;
   state.singleStage = snapshot.singleStage;
   state.stopAfter = snapshot.stopAfter;
+  state.parity = snapshot.parity ?? true;
   paintModeActive = false;
   byId<HTMLButtonElement>('paintToggleBtn').setAttribute('aria-pressed', 'false');
 
@@ -838,6 +960,27 @@ function selectMethod(id: string): void {
   onConfigChanged();
 }
 
+function syncCubeOptionControls(): void {
+  const useQtm = state.metric === 'QTM';
+  document.querySelectorAll<HTMLButtonElement>('#cubeMetricGroup [data-cube-metric]').forEach((btn) => {
+    const active = (btn.dataset.cubeMetric === 'QTM') === useQtm;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const useOptimal = state.optimalMode === 'optimal';
+  document.querySelectorAll<HTMLButtonElement>('#cubeOptimalModeGroup [data-cube-optimal-mode]').forEach((btn) => {
+    const active = (btn.dataset.cubeOptimalMode === 'optimal') === useOptimal;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const parity = document.getElementById('cubeParityToggle') as HTMLInputElement | null;
+  if (parity) parity.checked = state.parity;
+  const llInput = document.getElementById('cubeLlPlanInput') as HTMLInputElement | null;
+  if (llInput && document.activeElement !== llInput) llInput.value = state.llPlan;
+  setSegmented('#optimalModeGroup [data-optimal-mode]', 'optimalMode', state.optimalMode);
+  setSegmented('#metricGroup [data-metric]', 'metric', state.metric);
+}
+
 function syncOptionVisibility(): void {
   const is3 = isThreeByThree();
   byId<HTMLDivElement>('optionsArea').hidden = !is3;
@@ -849,6 +992,20 @@ function syncOptionVisibility(): void {
   byId<HTMLDivElement>('optOllLooks').hidden = !(showLL && state.llPlan === 'oll_pll');
   byId<HTMLDivElement>('optPllLooks').hidden = !(showLL && state.llPlan === 'oll_pll');
   byId<HTMLDivElement>('optCustomChain').hidden = !(showLL && state.llPlan === 'custom');
+
+  const desc = currentPuzzleDescriptor();
+  const cubeFamily = !is3 && Boolean(desc?.implemented) && desc?.renderer === 'cube3d';
+  const opts = new Set(currentMethodDescriptor()?.options ?? []);
+  const showParity = cubeFamily && opts.has('parity');
+  const showMetric = cubeFamily && opts.has('metric');
+  const showOptimal = cubeFamily && opts.has('optimalMode');
+  const showLlPlan = cubeFamily && opts.has('llPlan');
+  byId<HTMLDivElement>('optCubeParity').hidden = !showParity;
+  byId<HTMLDivElement>('optCubeMetric').hidden = !showMetric;
+  byId<HTMLDivElement>('optCubeOptimalMode').hidden = !showOptimal;
+  byId<HTMLDivElement>('optCubeLlPlan').hidden = !showLlPlan;
+  byId<HTMLDivElement>('cubeOptionsArea').hidden = !(showParity || showMetric || showOptimal || showLlPlan);
+  syncCubeOptionControls();
 }
 
 function onConfigChanged(): void {
@@ -1076,9 +1233,10 @@ async function applyScrambleFromInput(): Promise<void> {
   if (isSolving) return;
   hideScrambleError();
   const puzzleAtStart = currentPuzzleId;
+  const sizeAtStart = currentPuzzleSize(puzzleAtStart);
   const text = byId<HTMLInputElement>('scrambleInput').value.trim();
-  const res = await parseWithWorker('scramble', text, puzzleAtStart);
-  if (currentPuzzleId !== puzzleAtStart) return;
+  const res = await parseWithWorker('scramble', text, puzzleAtStart, sizeAtStart);
+  if (!puzzleContextMatches(puzzleAtStart, sizeAtStart)) return;
   if (!res.ok || !res.state) {
     showScrambleError(res.error ?? 'Could not parse the scramble.');
     return;
@@ -1096,11 +1254,12 @@ async function applyScrambleFromInput(): Promise<void> {
 async function applyRandomScramble(): Promise<void> {
   if (isSolving) return;
   const puzzleAtStart = currentPuzzleId;
+  const sizeAtStart = currentPuzzleSize(puzzleAtStart);
   const btn = byId<HTMLButtonElement>('randomScrambleBtn');
   btn.disabled = true;
   try {
-    const res = await randomScrambleWithWorker(puzzleAtStart);
-    if (currentPuzzleId !== puzzleAtStart) return;
+    const res = await randomScrambleWithWorker(puzzleAtStart, sizeAtStart);
+    if (!puzzleContextMatches(puzzleAtStart, sizeAtStart)) return;
     if (!res.ok || !res.scramble || !res.state) {
       showScrambleError(res.error ?? 'Could not generate a random scramble.');
       return;
@@ -1116,7 +1275,7 @@ async function applyRandomScramble(): Promise<void> {
       `${count}-move scramble`,
     );
   } catch (err) {
-    if (currentPuzzleId === puzzleAtStart) {
+    if (puzzleContextMatches(puzzleAtStart, sizeAtStart)) {
       showScrambleError(err instanceof Error ? err.message : 'Could not generate a random scramble.');
     }
   } finally {
@@ -1138,9 +1297,10 @@ async function applyFaceletsFromInput(): Promise<void> {
   const errEl = byId<HTMLSpanElement>('faceletError');
   errEl.textContent = '';
   const puzzleAtStart = currentPuzzleId;
+  const sizeAtStart = currentPuzzleSize(puzzleAtStart);
   const text = byId<HTMLTextAreaElement>('faceletInput').value;
-  const res = await parseWithWorker('facelets', text, puzzleAtStart);
-  if (currentPuzzleId !== puzzleAtStart) return;
+  const res = await parseWithWorker('facelets', text, puzzleAtStart, sizeAtStart);
+  if (!puzzleContextMatches(puzzleAtStart, sizeAtStart)) return;
   if (!res.ok || !res.state) {
     errEl.textContent =
       res.error ?? (puzzleAtStart === 'sq1' ? 'Invalid Square-1 state.' : 'Invalid facelet string.');
@@ -1167,18 +1327,65 @@ function setPaintMode(on: boolean): void {
   updateCubeModeBadge();
 }
 
+function applyCubeSizeFromInput(): void {
+  const input = byId<HTMLInputElement>('cubeSizeInput');
+  const errEl = byId<HTMLSpanElement>('sizeError');
+  if (currentPuzzleId !== 'nxn') return;
+  if (isSolving) {
+    input.value = String(nxnSize);
+    return;
+  }
+  const raw = input.value.trim();
+  const parsed = Number(raw);
+  const maxNote = `Choose a cube size between 2 and ${MAX_WEB_CUBE_SIZE} for the browser 3D view.`;
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(parsed) || parsed < 2) {
+    errEl.textContent = 'Cube size must be an integer greater than or equal to 2.';
+    errEl.classList.remove('hidden');
+    input.setAttribute('aria-invalid', 'true');
+    return;
+  }
+  if (parsed > MAX_WEB_CUBE_SIZE) {
+    errEl.textContent = maxNote;
+    errEl.classList.remove('hidden');
+    input.setAttribute('aria-invalid', 'true');
+    return;
+  }
+  errEl.textContent = '';
+  errEl.classList.add('hidden');
+  input.removeAttribute('aria-invalid');
+  input.value = String(parsed);
+  if (parsed === nxnSize) return;
+
+  nxnSize = parsed;
+  setPaintMode(false);
+  resetPlaybackToNone();
+  clearResultArea();
+  hideScrambleError();
+  byId<HTMLInputElement>('scrambleInput').value = '';
+  byId<HTMLSpanElement>('faceletError').textContent = '';
+  view.setSize?.(nxnSize);
+  view.setPaintColor(paintColor);
+  view.setPaintMode(false);
+  editCubeTo(solvedStateForPuzzle('nxn', nxnSize), solvedStatusText('nxn'), 'solved', '');
+  applyPuzzleChrome();
+  onConfigChanged();
+}
+
 function handleStickerPaint(index: number): void {
-  if (!isThreeByThree()) return;
+  if (!isCube3DPuzzle() || currentPuzzleId === 'sq1') return;
   if (isSolving || playbackPlaying) return;
-  if (index < 0 || index >= 54) return;
-  if (FACELET_DEFS[index]?.center) return;
+  const size = currentPuzzleSize();
+  const faceletCount = cubeFaceletCount(currentPuzzleId, size);
+  if (index < 0 || index >= faceletCount) return;
+  const defs = isThreeByThree() ? FACELET_DEFS : nxnFaceletDefs(size);
+  if (defs[index]?.center) return;
   const base = currentState;
   const newFacelets = setFaceletColor(base, index, paintColor);
   if (newFacelets === base) return;
 
   resetPlaybackToNone();
   clearResultArea();
-  resetProgressIdle('Cube changed — solve again.');
+  resetProgressIdle(isThreeByThree() ? 'Cube changed — solve again.' : 'Puzzle changed — solve again.');
 
   inputState = newFacelets;
   currentState = newFacelets;
@@ -1192,7 +1399,7 @@ function handleStickerPaint(index: number): void {
   updateSolveButton();
   updateCubeModeBadge();
 
-  void parseWithWorker('facelets', newFacelets)
+  void parseWithWorker('facelets', newFacelets, currentPuzzleId, size)
     .then((res) => {
       if (seq !== paintValidationSeq || inputState !== newFacelets) return;
       if (res.ok) {
@@ -1447,7 +1654,7 @@ function cubeStateAt(index: number): string {
   const target = Math.max(0, Math.min(playbackMoves.length, Math.round(index)));
   for (let i = 0; i < target; i++) {
     try {
-      s = applyPuzzleToken(playbackPuzzleId, s, playbackMoves[i]);
+      s = applyPuzzleToken(playbackPuzzleId, s, playbackMoves[i], playbackSize);
     } catch {
       break;
     }
@@ -1536,6 +1743,12 @@ function setupPlayback(result: SolveResult, ranges: { start: number; end: number
   playbackPlaying = false;
   view.cancelAnimation();
   playbackPuzzleId = result.puzzle ?? solvePuzzleId;
+  playbackSize =
+    result.size && result.size >= 2
+      ? result.size
+      : playbackPuzzleId === solvePuzzleId
+        ? solveSize
+        : currentPuzzleSize(playbackPuzzleId);
   let tokens: string[] = [];
   try {
     tokens = parsePuzzleAlg(playbackPuzzleId, result.solution ?? '');
@@ -1613,7 +1826,7 @@ async function playRange(start: number, end: number): Promise<void> {
       return;
     }
     if (token !== playbackRunToken) return;
-    currentState = applyPuzzleToken(playbackPuzzleId, currentState, tokenMove);
+    currentState = applyPuzzleToken(playbackPuzzleId, currentState, tokenMove, playbackSize);
     view.setState(currentState);
     playbackIndex = i + 1;
     updatePlaybackUI();
@@ -1711,6 +1924,7 @@ function startSolve(): void {
   byId<HTMLSpanElement>('resultMeta').textContent = 'Solving…';
   solveInputState = inputState;
   solvePuzzleId = currentPuzzleId;
+  solveSize = currentPuzzleSize();
   currentState = inputState;
   view.cancelAnimation();
   view.setState(inputState);
@@ -1833,6 +2047,43 @@ function attachEventListeners(): void {
       chip.classList.toggle('active', active);
       chip.setAttribute('aria-pressed', String(active));
     });
+  });
+
+  const cubeSizeInput = byId<HTMLInputElement>('cubeSizeInput');
+  cubeSizeInput.addEventListener('change', () => applyCubeSizeFromInput());
+  cubeSizeInput.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      applyCubeSizeFromInput();
+    }
+  });
+
+  // Cube-family options (2x2, 4x4 and NxN)
+  document.querySelectorAll<HTMLButtonElement>('#cubeMetricGroup [data-cube-metric]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (isSolving) return;
+      state.metric = btn.dataset.cubeMetric === 'QTM' ? 'QTM' : 'HTM';
+      syncCubeOptionControls();
+      onConfigChanged();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('#cubeOptimalModeGroup [data-cube-optimal-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (isSolving) return;
+      state.optimalMode = btn.dataset.cubeOptimalMode === 'optimal' ? 'optimal' : 'fast';
+      syncCubeOptionControls();
+      onConfigChanged();
+    });
+  });
+  byId<HTMLInputElement>('cubeParityToggle').addEventListener('change', () => {
+    if (isSolving) return;
+    state.parity = byId<HTMLInputElement>('cubeParityToggle').checked;
+    onConfigChanged();
+  });
+  byId<HTMLInputElement>('cubeLlPlanInput').addEventListener('input', () => {
+    if (isSolving) return;
+    state.llPlan = byId<HTMLInputElement>('cubeLlPlanInput').value;
+    onConfigChanged();
   });
 
   // Scramble and facelet inputs
@@ -1993,9 +2244,13 @@ function attachEventListeners(): void {
 function initApp(): void {
   byId<HTMLTextAreaElement>('faceletInput').value = SOLVED_FACELETS;
   byId<HTMLInputElement>('customChainInput').value = state.customChain;
-  view = new Cube3D(byId<HTMLDivElement>('cubeViewport'), {
-    onStickerClick: (index) => handleStickerPaint(index),
-  });
+  view = new Cube3D(
+    byId<HTMLDivElement>('cubeViewport'),
+    {
+      onStickerClick: (index) => handleStickerPaint(index),
+    },
+    3,
+  );
   view.setState(SOLVED_FACELETS);
   view.setPaintMode(false);
   view.setPaintColor(paintColor);

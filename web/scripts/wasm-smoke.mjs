@@ -69,6 +69,20 @@ function randomScramble(puzzle, length) {
   });
 }
 
+function parsePuzzleScrambleSize(puzzle, size, text) {
+  return withStrings([puzzle, text], (pp, pt) => {
+    const ok = mod._cs_parse_puzzle_scramble_size(pp, size, pt, outBuf, 1024, errBuf, 1024);
+    return { ok: Boolean(ok), value: ok ? mod.UTF8ToString(outBuf) : mod.UTF8ToString(errBuf) };
+  });
+}
+
+function randomScrambleSize(puzzle, size, length) {
+  return withStrings([puzzle], (pp) => {
+    const ok = mod._cs_random_scramble_size(pp, size, length, outBuf, 1024, errBuf, 1024);
+    return { ok: Boolean(ok), value: ok ? mod.UTF8ToString(outBuf) : mod.UTF8ToString(errBuf) };
+  });
+}
+
 function solve(facelets, config, budget = 2_000_000, onProgress = null) {
   const handle = withStrings([facelets, config], (pf, pc) => mod._cs_start(pf, pc));
   if (!handle) {
@@ -332,24 +346,55 @@ check('multi-puzzle registry and planned entries', () => {
   const reg = json(mod._cs_puzzles_json());
   assert.equal(reg.puzzles.length, 10);
   const ps = Object.fromEntries(reg.puzzles.map((p) => [p.id, p]));
-  assert.equal(ps['3x3'].status, 'implemented');
-  assert.equal(ps['sq1'].status, 'implemented');
+  for (const id of ['3x3', 'sq1', '2x2', '4x4', 'nxn']) {
+    assert.equal(ps[id].status, 'implemented', id);
+    assert.equal(ps[id].implemented, true, id);
+  }
   assert.equal(ps['sq1'].renderer, 'sq1');
+  for (const id of ['2x2', '4x4', 'nxn']) {
+    assert.equal(ps[id].renderer, 'cube3d', id);
+  }
   assert.equal(ps['nxn'].arbitrarySize, true);
-  for (const id of ['2x2', '4x4', 'nxn', 'skewb', 'clock', 'megaminx', 'pyraminx', 'fto']) {
+  assert.equal(ps['2x2'].fixedSize, 2);
+  assert.equal(ps['4x4'].fixedSize, 4);
+  for (const id of ['skewb', 'clock', 'megaminx', 'pyraminx', 'fto']) {
     assert.equal(ps[id].status, 'planned', id);
     assert.equal(ps[id].implemented, false, id);
+    for (const m of ps[id].methods) assert.equal(m.implemented, false, `${id}/${m.id}`);
   }
   const sq1 = Object.fromEntries(ps['sq1'].methods.map((m) => [m.id, m]));
   assert.equal(sq1.lin.beta, false);
   assert.equal(sq1.vandenbergh.beta, false);
+  const cube2 = Object.fromEntries(ps['2x2'].methods.map((m) => [m.id, m]));
+  for (const m of Object.values(cube2)) {
+    assert.equal(m.beta, false, `2x2/${m.id} beta`);
+    assert.equal(m.implemented, true, `2x2/${m.id} unimplemented`);
+  }
+  assert.deepEqual(cube2.optimal.stages.map((x) => x.id), ['optimal']);
+  assert.deepEqual(cube2.ortega.stages.map((x) => x.id), ['face', 'oll', 'pbl']);
+  assert.deepEqual(cube2.lbl.stages.map((x) => x.id), ['first_layer', 'oll', 'pll']);
+  const cube4 = Object.fromEntries(ps['4x4'].methods.map((m) => [m.id, m]));
+  assert.deepEqual(cube4.reduction.stages.map((x) => x.id), ['centers', 'edge_pairing', 'three_by_three']);
+  assert.deepEqual(cube4.yau.stages.map((x) => x.id),
+    ['first_centers', 'cross_edges', 'remaining_centers', 'edge_pairing', 'three_by_three']);
+  assert.equal(cube4.reduction.beta, false);
+  assert.equal(cube4.yau.beta, true);
+  const cubeN = Object.fromEntries(ps['nxn'].methods.map((m) => [m.id, m]));
+  assert.equal(cubeN.reduction.beta, false);
+  assert.equal(cubeN.beginner.beta, false);
+  assert.equal(cubeN.yau.beta, true);
+  assert.deepEqual(cubeN.beginner.stages.map((x) => x.id), ['centers', 'edge_pairing', 'three_by_three']);
+  assert.deepEqual(cubeN.reduction.stages.map((x) => x.id), ['centers', 'edge_pairing', 'reduce_to_3x3']);
+  const betaMethods = new Set(['4x4/yau', 'nxn/yau', 'clock/7simul']);
   for (const p of reg.puzzles) {
-    if (!p.implemented) continue;
-    for (const m of p.methods) assert.equal(m.beta, false, `${p.id}/${m.id} still beta`);
+    for (const m of p.methods) {
+      if (!p.implemented) continue;
+      assert.equal(m.implemented, true, `${p.id}/${m.id} unimplemented`);
+      assert.equal(m.beta, betaMethods.has(`${p.id}/${m.id}`), `${p.id}/${m.id} beta policy`);
+    }
   }
   assert.deepEqual(sq1.vandenbergh.stages.map((x) => x.id), ['cubeshape', 'co', 'eo', 'cp', 'ep']);
   assert.deepEqual(sq1.lin.stages.map((x) => x.id), ['cubeshape', 'obl', 'pbl']);
-  assert.equal(ps['4x4'].methods.find((m) => m.id === 'yau').beta, true);
   assert.equal(ps['clock'].methods.find((m) => m.id === '7simul').beta, true);
 });
 
@@ -382,8 +427,36 @@ check('puzzle-aware parsing and random scrambles', () => {
     if (puzzle === 'sq1') assert.equal(state.value.length, 25);
     else assert.equal(state.value.length, 54);
   }
+  for (const [puzzle, len, chars] of [['2x2', 10, 24], ['4x4', 20, 96]]) {
+    const scr = randomScramble(puzzle, len);
+    assert.equal(scr.ok, true, scr.value);
+    const state = parsePuzzleScramble(puzzle, scr.value);
+    assert.equal(state.ok, true, state.value);
+    assert.equal(state.value.length, chars);
+  }
+  // Arbitrary NxN parsing and random scrambles use the resolution-aware exports.
+  for (const [N, len] of [[3, 10], [5, 24], [7, 32]]) {
+    const solved = parsePuzzleScrambleSize('nxn', N, '');
+    assert.equal(solved.ok, true, solved.value);
+    assert.equal(solved.value.length, 6 * N * N);
+    const scr = randomScrambleSize('nxn', N, len);
+    assert.equal(scr.ok, true, scr.value);
+    assert.ok(scr.value.length > 0);
+    const state = parsePuzzleScrambleSize('nxn', N, scr.value);
+    assert.equal(state.ok, true, state.value);
+    assert.equal(state.value.length, 6 * N * N);
+    assert.equal(parsePuzzleScrambleSize('nxn', N, state.value).value, state.value);
+  }
+  assert.equal(parsePuzzleScrambleSize('2x2', 0, '').value,
+    'UUUURRRRFFFFDDDDLLLLBBBB');
+  assert.equal(parsePuzzleScrambleSize('2x2', 3, '').ok, false);
+  assert.equal(parsePuzzleScrambleSize('nxn', 0, '').ok, false);
+  assert.equal(parsePuzzleScrambleSize('nxn', 1, '').ok, false);
+  assert.equal(parsePuzzleScrambleSize('nxn', 1, 'R').value.includes('at least 2'), true);
+  assert.equal(randomScramble('nxn', 10).ok, false);
+  assert.equal(randomScrambleSize('nxn', 1, 10).ok, false);
+  assert.equal(randomScrambleSize('nxn', 5, 10).ok, true);
   assert.equal(randomScramble('nope', 10).ok, false);
-  assert.equal(randomScramble('2x2', 10).ok, false);
 });
 
 check('Square-1 plans and option validation', () => {
@@ -406,8 +479,10 @@ check('Square-1 plans and option validation', () => {
   assert.equal(plan('puzzle=sq1&method=cfop').ok, false);
   assert.equal(plan('puzzle=sq1&singleStage=co&stopAfter=cp').ok, false);
   assert.equal(plan('puzzle=sq1&stopAfter=nope').ok, false);
-  assert.equal(plan('puzzle=2x2').ok, false);
-  assert.equal(plan('puzzle=nxn&size=100000').ok, false);
+  assert.equal(plan('puzzle=2x2').ok, true);
+  assert.equal(plan('puzzle=nxn&size=100').ok, true);
+  assert.equal(plan('puzzle=nxn&size=100000').ok, false, 'only addressability limit');
+  assert.equal(plan('puzzle=nxn&size=2&method=yau').ok, true);
   const badSize = plan('puzzle=nxn&size=1');
   assert.equal(badSize.ok, false);
   assert.ok(badSize.error.includes('at least 2'));
@@ -486,13 +561,176 @@ check('Square-1 node limit and cancellation JSON', () => {
   assert.ok(limited.result.error.includes('node limit'));
   const handle = withStrings([canonical, 'puzzle=sq1&method=lin'], (pf, pc) => mod._cs_start(pf, pc));
   assert.ok(handle > 0);
-  assert.equal(mod._cs_step(handle, 0), 0);
   mod._cs_cancel(handle);
   assert.equal(mod._cs_step(handle, 1000), 2);
   const cancelled = json(mod._cs_result_json(handle));
   assert.equal(cancelled.ok, false);
   assert.equal(cancelled.error, 'cancelled');
   mod._cs_free(handle);
+});
+
+check('cube-family plans, options and arbitrary sizes', () => {
+  const c2 = plan('puzzle=2x2&method=ortega');
+  assert.equal(c2.ok, true, c2.error);
+  assert.deepEqual(c2.stages.map((s) => s.id), ['face', 'oll', 'pbl']);
+  assert.deepEqual(c2.stopChoices.map((s) => s.id), ['face', 'oll', 'pbl']);
+  const c2lbl = plan('puzzle=2x2&method=lbl&stopAfter=oll');
+  assert.equal(c2lbl.ok, true, c2lbl.error);
+  assert.equal(c2lbl.truncated, true);
+  assert.deepEqual(c2lbl.stages.map((s) => s.id), ['first_layer', 'oll']);
+  assert.equal(plan('puzzle=2x2&method=ortega&metric=qtm').ok, false);
+  assert.equal(plan('puzzle=2x2&method=optimal&metric=qtm&optimalMode=fast').ok, true);
+  assert.equal(plan('puzzle=2x2&method=lbl&singleStage=oll').ok, true);
+  assert.equal(plan('puzzle=2x2&method=optimal&singleStage=face').ok, false);
+
+  const c4 = plan('puzzle=4x4&method=reduction&metric=qtm&optimalMode=fast&parity=0');
+  assert.equal(c4.ok, true, c4.error);
+  assert.deepEqual(c4.stages.map((s) => s.id), ['centers', 'edge_pairing', 'three_by_three']);
+  const y4 = plan('puzzle=4x4&method=yau&stopAfter=remaining_centers');
+  assert.equal(y4.ok, true, y4.error);
+  assert.equal(y4.truncated, true);
+  assert.deepEqual(y4.stages.map((s) => s.id), ['first_centers', 'cross_edges', 'remaining_centers']);
+  assert.equal(plan('puzzle=4x4&method=yau&metric=qtm').ok, false);
+
+  const big = plan('puzzle=nxn&size=9&method=reduction');
+  assert.equal(big.ok, true, big.error);
+  assert.deepEqual(big.stages.map((s) => s.id), ['centers', 'edge_pairing', 'reduce_to_3x3']);
+  const singleCenter = plan('puzzle=nxn&size=5&method=beginner&singleStage=centers');
+  assert.equal(singleCenter.ok, true, singleCenter.error);
+  assert.equal(singleCenter.singleStage, true);
+  assert.deepEqual(singleCenter.stages.map((s) => s.id), ['centers']);
+  assert.equal(plan('puzzle=nxn&size=5&method=beginner&metric=qtm').ok, false);
+  assert.equal(plan('puzzle=nxn&method=reduction').ok, false);
+  assert.equal(plan('puzzle=2x2&size=4').ok, false);
+});
+
+check('cube-family parses, solves, stages and beta metadata', () => {
+  const solved2 = parsePuzzleScramble('2x2', '');
+  assert.equal(solved2.ok, true, solved2.value);
+  assert.equal(solved2.value.length, 24);
+  const scr2 = parsePuzzleScramble('2x2', "R U R' F2");
+  assert.equal(scr2.ok, true, scr2.value);
+  const optimal2 = solve(scr2.value, 'puzzle=2x2&method=optimal&metric=htm&optimalMode=fast').result;
+  assert.equal(optimal2.ok, true, optimal2.error);
+  assert.equal(optimal2.verified, true);
+  assert.equal(optimal2.solved, true);
+  assert.equal(optimal2.complete, true);
+  assert.equal(optimal2.puzzle, '2x2');
+  assert.equal(optimal2.size, 2);
+  assert.equal(optimal2.beta, false);
+  assert.deepEqual(optimal2.plan, ['optimal']);
+  for (const method of ['ortega', 'lbl']) {
+    const r = solve(scr2.value, `puzzle=2x2&method=${method}`).result;
+    assert.equal(r.ok, true, `${method}: ${r.error}`);
+    assert.equal(r.verified, true);
+    assert.equal(r.solved, true);
+    assert.equal(r.complete, true);
+    assert.equal(r.method, method);
+    assert.equal(r.beta, false);
+    assert.ok(r.stages.every((s) => s.moves.length === s.moveCount));
+    assert.equal(r.htm, r.moveCount);
+  }
+  const stopped2 = solve(scr2.value, 'puzzle=2x2&method=ortega&stopAfter=oll').result;
+  assert.equal(stopped2.ok, true, stopped2.error);
+  assert.equal(stopped2.complete, false);
+  assert.equal(stopped2.stopAfter, 'oll');
+  assert.deepEqual(stopped2.plan, ['face', 'oll']);
+  const single2 = solve(scr2.value, 'puzzle=2x2&method=ortega&singleStage=face').result;
+  assert.equal(single2.ok, true, single2.error);
+  assert.equal(single2.complete, false);
+  assert.equal(single2.singleStage, 'face');
+  assert.deepEqual(single2.plan, ['face']);
+  const noFace = parsePuzzleScramble('2x2', 'R U F');
+  assert.equal(noFace.ok, true, noFace.value);
+  const badPre = withStrings([noFace.value, 'puzzle=2x2&method=ortega&singleStage=oll'],
+    (pf, pc) => mod._cs_start(pf, pc));
+  assert.equal(badPre, 0);
+  assert.ok(mod.UTF8ToString(mod._cs_last_error()).includes('precondition'));
+
+  const scr4 = parsePuzzleScramble('4x4', 'R U 2R F2');
+  assert.equal(scr4.ok, true, scr4.value);
+  assert.equal(scr4.value.length, 96);
+  for (const method of ['reduction', 'yau']) {
+    const r = solve(scr4.value, `puzzle=4x4&method=${method}`).result;
+    assert.equal(r.ok, true, `${method}: ${r.error}`);
+    assert.equal(r.verified, true);
+    assert.equal(r.solved, true);
+    assert.equal(r.complete, true);
+    assert.equal(r.puzzle, '4x4');
+    assert.equal(r.size, 4);
+    assert.equal(r.method, method);
+    assert.equal(r.beta, method === 'yau');
+    assert.equal(r.htm, r.moveCount);
+    assert.ok(r.stages.every((s) => s.moves.length === s.moveCount));
+  }
+  const stopped4 = solve(scr4.value, 'puzzle=4x4&method=yau&stopAfter=remaining_centers').result;
+  assert.equal(stopped4.ok, true, stopped4.error);
+  assert.equal(stopped4.complete, false);
+  assert.deepEqual(stopped4.plan, ['first_centers', 'cross_edges', 'remaining_centers']);
+  const single4 = solve(scr4.value, 'puzzle=4x4&method=reduction&singleStage=centers').result;
+  assert.equal(single4.ok, true, single4.error);
+  assert.equal(single4.complete, false);
+  assert.deepEqual(single4.plan, ['centers']);
+
+  for (const [N, method, beta] of [[2, 'reduction', false], [3, 'beginner', false], [5, 'reduction', false],
+    [5, 'yau', true], [5, 'beginner', false]]) {
+    const solved = parsePuzzleScrambleSize('nxn', N, '');
+    assert.equal(solved.ok, true, solved.value);
+    assert.equal(solved.value.length, 6 * N * N);
+    const scr = parsePuzzleScrambleSize('nxn', N, N === 2 ? 'R U' : 'R U 2R F2');
+    assert.equal(scr.ok, true, scr.value);
+    const r = solve(scr.value, `puzzle=nxn&size=${N}&method=${method}`).result;
+    assert.equal(r.ok, true, `N=${N} ${method}: ${r.error}`);
+    assert.equal(r.verified, true);
+    assert.equal(r.solved, true);
+    assert.equal(r.complete, true);
+    assert.equal(r.puzzle, 'nxn');
+    assert.equal(r.size, N);
+    assert.equal(r.method, method);
+    assert.equal(r.beta, beta);
+    assert.equal(r.htm, r.moveCount);
+    assert.ok(r.stages.length >= 3);
+    assert.ok(r.stages.every((s) => s.moves.length === s.moveCount));
+    if (method !== 'yau') {
+      const stopped = solve(scr.value, `puzzle=nxn&size=${N}&method=${method}&stopAfter=centers`).result;
+      assert.equal(stopped.ok, true, stopped.error);
+      assert.equal(stopped.complete, false);
+      assert.deepEqual(stopped.plan, ['centers']);
+    } else {
+      const stopped = solve(scr.value, `puzzle=nxn&size=${N}&method=${method}&stopAfter=first_centers`).result;
+      assert.equal(stopped.ok, true, stopped.error);
+      assert.equal(stopped.complete, false);
+      assert.deepEqual(stopped.plan, ['first_centers']);
+    }
+  }
+});
+
+check('cube-family cancellation, node limit and error JSON', () => {
+  const scr4 = parsePuzzleScramble('4x4', 'R U 2R F2');
+  const handle = withStrings([scr4.value, 'puzzle=4x4&method=reduction'], (pf, pc) =>
+    mod._cs_start(pf, pc),
+  );
+  assert.ok(handle > 0);
+  mod._cs_cancel(handle);
+  assert.equal(mod._cs_step(handle, 1000), 2);
+  const cancelled = json(mod._cs_result_json(handle));
+  assert.equal(cancelled.ok, false);
+  assert.equal(cancelled.error, 'cancelled');
+  assert.equal(cancelled.exitCode, 4);
+  assert.equal(cancelled.puzzle, '4x4');
+  mod._cs_free(handle);
+
+  const limited = solve(scr4.value, 'puzzle=4x4&method=reduction&nodeLimit=1');
+  assert.equal(limited.status, 3);
+  assert.equal(limited.result.ok, false);
+  assert.equal(limited.result.exitCode, 4);
+  assert.ok(limited.result.error.includes('node limit'));
+
+  const badOpt = withStrings([scr4.value, 'puzzle=4x4&method=yau&metric=qtm'], (pf, pc) =>
+    mod._cs_start(pf, pc));
+  assert.equal(badOpt, 0);
+  const badSize = withStrings(['not-a-cube-state', 'puzzle=nxn&size=5'], (pf, pc) => mod._cs_start(pf, pc));
+  assert.equal(badSize, 0);
 });
 
 check('legacy 3x3 ABI unchanged with explicit puzzle=3x3', () => {

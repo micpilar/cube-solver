@@ -2,6 +2,7 @@
 import type {
   MethodsRegistry,
   PlanPreview,
+  PuzzleDescriptor,
   PuzzlesRegistry,
   SolveConfig,
   SolveResult,
@@ -28,8 +29,26 @@ interface WasmModule {
     err: number,
     errCap: number,
   ): number;
+  _cs_parse_puzzle_scramble_size(
+    puzzle: number,
+    size: number,
+    text: number,
+    out: number,
+    outCap: number,
+    err: number,
+    errCap: number,
+  ): number;
   _cs_random_scramble(
     puzzle: number,
+    length: number,
+    out: number,
+    outCap: number,
+    err: number,
+    errCap: number,
+  ): number;
+  _cs_random_scramble_size(
+    puzzle: number,
+    size: number,
     length: number,
     out: number,
     outCap: number,
@@ -52,7 +71,9 @@ const ERR_BUF_CAP = 1024;
 
 let mod: WasmModule | null = null;
 let stateBuf = 0;
+let stateBufCap = 0;
 let errBuf = 0;
+let puzzlesMeta: PuzzlesRegistry | null = null;
 let activeHandle = 0;
 let running = false;
 let activeIsOptimal = false;
@@ -84,6 +105,10 @@ function sanitizeValue(v: unknown, fallback: string): string {
   return String(v ?? fallback).replace(/&/g, ' ');
 }
 
+function puzzleDescriptor(puzzle: string): PuzzleDescriptor | null {
+  return puzzlesMeta?.puzzles.find((p) => p.id === puzzle) ?? null;
+}
+
 function configToText(c: Partial<SolveConfig>): string {
   const puzzle = String(c.puzzle ?? '3x3');
   let entries: [string, string][];
@@ -109,17 +134,66 @@ function configToText(c: Partial<SolveConfig>): string {
       ['nodeLimit', String(c.nodeLimit ?? 0)],
     ];
   } else {
+    const desc = puzzleDescriptor(puzzle);
+    const method = String(c.method ?? '');
+    const md = desc?.methods.find((m) => m.id === method);
+    const allowed = new Set(md?.options ?? []);
     entries = [['puzzle', puzzle]];
-    if (c.method) entries.push(['method', String(c.method)]);
+    if (desc?.arbitrarySize && c.size && c.size > 0) {
+      entries.push(['size', String(c.size)]);
+    }
+    if (method) entries.push(['method', method]);
     entries.push(
       ['stopAfter', sanitizeValue(c.stopAfter, '')],
       ['singleStage', sanitizeValue(c.singleStage, '')],
-      ['metric', String(c.metric ?? 'HTM').toLowerCase()],
       ['timeLimitMs', String(c.timeLimitMs ?? 0)],
       ['nodeLimit', String(c.nodeLimit ?? 0)],
     );
+    if (allowed.has('metric')) {
+      entries.push(['metric', String(c.metric ?? 'HTM').toLowerCase() === 'qtm' ? 'qtm' : 'htm']);
+    }
+    if (allowed.has('optimalMode')) {
+      entries.push(['optimalMode', c.optimalMode === 'optimal' ? 'optimal' : 'fast']);
+    }
+    if (allowed.has('llPlan')) {
+      entries.push(['llPlan', sanitizeValue(c.llPlan, 'oll_pll')]);
+    }
+    if (allowed.has('parity')) {
+      entries.push(['parity', c.parity === false ? 'false' : 'true']);
+    }
   }
   return entries.map(([k, v]) => `${k}=${v}`).join('&');
+}
+
+function stateCapacityFor(puzzle: string, size: number): number {
+  if (puzzle === '3x3' || puzzle === 'sq1') return STATE_BUF_CAP;
+  const desc = puzzleDescriptor(puzzle);
+  let n = 0;
+  if (desc?.arbitrarySize) n = size;
+  else if (desc?.fixedSize) n = desc.fixedSize;
+  else if (size >= 2) n = size;
+  if (Number.isSafeInteger(n) && n >= 2) return Math.max(STATE_BUF_CAP, 6 * n * n + 1);
+  return STATE_BUF_CAP;
+}
+
+function ensureStateBuffer(cap: number): boolean {
+  if (!mod) return false;
+  if (cap <= stateBufCap) return true;
+  // Guard against accidental multi-gigabyte allocations in the browser while
+  // still allowing very large cube sizes that fit comfortably in memory.
+  if (!Number.isFinite(cap) || cap <= 0 || cap > 64 * 1024 * 1024) return false;
+  const ptr = mod._malloc(cap);
+  if (!ptr) return false;
+  if (stateBuf) mod._free(stateBuf);
+  stateBuf = ptr;
+  stateBufCap = cap;
+  return true;
+}
+
+function sizeArgumentFor(puzzle: string, size: number): number {
+  const desc = puzzleDescriptor(puzzle);
+  if (desc?.arbitrarySize) return size > 0 && Number.isSafeInteger(size) ? size : 0;
+  return 0;
 }
 
 function parseProgress(): import('./types').ProgressEvent | null {
@@ -217,20 +291,34 @@ function handleParse(
   kind: string,
   text: string,
   puzzle: string,
+  size: number,
 ): { ok: boolean; state?: string; error?: string } {
   if (!mod) return { ok: false, error: 'WASM module is not loaded' };
+  const cap = stateCapacityFor(puzzle, size);
+  if (!ensureStateBuffer(cap)) {
+    return { ok: false, error: 'State output buffer is too large for the browser engine' };
+  }
   let ok = 0;
   if (puzzle === '3x3' && kind === 'scramble') {
     ok = withString(text, (ptr) =>
-      mod!._cs_parse_scramble(ptr, stateBuf, STATE_BUF_CAP, errBuf, ERR_BUF_CAP),
+      mod!._cs_parse_scramble(ptr, stateBuf, stateBufCap, errBuf, ERR_BUF_CAP),
     );
   } else if (puzzle === '3x3' && kind === 'facelets') {
     ok = withString(text, (ptr) =>
-      mod!._cs_parse_facelets(ptr, stateBuf, STATE_BUF_CAP, errBuf, ERR_BUF_CAP),
+      mod!._cs_parse_facelets(ptr, stateBuf, stateBufCap, errBuf, ERR_BUF_CAP),
     );
   } else {
+    const sizeArg = sizeArgumentFor(puzzle, size);
     ok = withTwoStrings(puzzle, text, (pp, pt) =>
-      mod!._cs_parse_puzzle_scramble(pp, pt, stateBuf, STATE_BUF_CAP, errBuf, ERR_BUF_CAP),
+      mod!._cs_parse_puzzle_scramble_size(
+        pp,
+        sizeArg,
+        pt,
+        stateBuf,
+        stateBufCap,
+        errBuf,
+        ERR_BUF_CAP,
+      ),
     );
   }
   if (!ok) return { ok: false, error: mod.UTF8ToString(errBuf) };
@@ -240,15 +328,36 @@ function handleParse(
 function handleRandom(
   puzzle: string,
   length: number,
+  size: number,
 ): { ok: boolean; scramble?: string; state?: string; error?: string } {
   if (!mod) return { ok: false, error: 'WASM module is not loaded' };
+  const cap = stateCapacityFor(puzzle, size);
+  if (!ensureStateBuffer(cap)) {
+    return { ok: false, error: 'State output buffer is too large for the browser engine' };
+  }
   const len = length > 0 ? length : puzzle === 'sq1' ? 16 : 20;
-  const ok = withString(puzzle, (pp) =>
-    mod!._cs_random_scramble(pp, len, stateBuf, STATE_BUF_CAP, errBuf, ERR_BUF_CAP),
-  );
+  let ok = 0;
+  if (puzzle === '3x3') {
+    ok = withString(puzzle, (pp) =>
+      mod!._cs_random_scramble(pp, len, stateBuf, stateBufCap, errBuf, ERR_BUF_CAP),
+    );
+  } else {
+    const sizeArg = sizeArgumentFor(puzzle, size);
+    ok = withString(puzzle, (pp) =>
+      mod!._cs_random_scramble_size(
+        pp,
+        sizeArg,
+        len,
+        stateBuf,
+        stateBufCap,
+        errBuf,
+        ERR_BUF_CAP,
+      ),
+    );
+  }
   if (!ok) return { ok: false, error: mod.UTF8ToString(errBuf) };
   const scramble = mod.UTF8ToString(stateBuf);
-  const parsed = handleParse('scramble', scramble, puzzle);
+  const parsed = handleParse('scramble', scramble, puzzle, size);
   if (!parsed.ok || !parsed.state) {
     return { ok: false, error: parsed.error ?? 'Could not parse generated scramble' };
   }
@@ -269,10 +378,12 @@ async function init(): Promise<void> {
     });
     mod = instance;
     stateBuf = mod._malloc(STATE_BUF_CAP);
+    stateBufCap = stateBuf ? STATE_BUF_CAP : 0;
     errBuf = mod._malloc(ERR_BUF_CAP);
     const version = mod.UTF8ToString(mod._cs_version());
     const methods = JSON.parse(mod.UTF8ToString(mod._cs_describe_methods_json())) as MethodsRegistry;
     const puzzles = JSON.parse(mod.UTF8ToString(mod._cs_puzzles_json())) as PuzzlesRegistry;
+    puzzlesMeta = puzzles;
     post({ type: 'ready', version, methods, puzzles });
   } catch (err) {
     post({ type: 'init-error', error: err instanceof Error ? err.message : String(err) });
@@ -305,12 +416,17 @@ ctx.onmessage = (ev: MessageEvent) => {
           String(msg.kind ?? 'scramble'),
           String(msg.text ?? ''),
           String(msg.puzzle ?? '3x3'),
+          Number(msg.size ?? 0),
         );
         post({ type: 'parsed', requestId: msg.requestId, ...res });
         break;
       }
       case 'random': {
-        const res = handleRandom(String(msg.puzzle ?? '3x3'), Number(msg.length ?? 0));
+        const res = handleRandom(
+          String(msg.puzzle ?? '3x3'),
+          Number(msg.length ?? 0),
+          Number(msg.size ?? 0),
+        );
         post({ type: 'random', requestId: msg.requestId, ...res });
         break;
       }
